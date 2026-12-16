@@ -389,7 +389,10 @@ class ServerTests(unittest.TestCase):
         with patch.object(verificar_publico, "request", side_effect=local_request):
             verificar_publico.check(portal, campaign)
         self.assertEqual(len(servidor.SESSIONS), 1)
-        self.assertEqual(next(iter(servidor.SESSIONS.values())).battle.turn, 1)
+        session = next(iter(servidor.SESSIONS.values()))
+        self.assertEqual(session.battle.turn, 1)
+        self.assertEqual(session.attribute_points, 5)
+        self.assertEqual(session.distribution, (1, 0, 0, 0, 0))
 
     def test_non_wildcard_move_works_when_wildcard_is_another_neighbor(self):
         board = tuple("MMAVMMVMV*DVDAVD")
@@ -679,9 +682,87 @@ class ServerTests(unittest.TestCase):
                         "action": "start", "class": "0", "FOR": value, "AGI": "0",
                         "VIG": "0", "INT": "0", "ESP": "0",
                     })
-                    self.assertEqual(status, 400)
+                    self.assertEqual(status, 200)
                     self.assertIn("Classe selecionada: Agricultor", html)
                     self.assertFalse(servidor.SESSIONS)
+
+    def test_incomplete_start_preserves_distribution_and_requires_explicit_save(self):
+        status, html = self.post({
+            "action": "start", "class": "0", "FOR": "2", "AGI": "1",
+            "VIG": "0", "INT": "0", "ESP": "0",
+        })
+        self.assertEqual(status, 200)
+        self.assertIn("FOR (base 6): 8 (+2)", html)
+        self.assertIn("AGI (base 5): 6 (+1)", html)
+        self.assertIn("Faltam 3 pontos", html)
+        self.assertIn("COMEÇAR E GUARDAR PONTOS RESTANTES", html)
+        self.assertFalse(servidor.SESSIONS)
+
+        status, html = self.post({
+            "action": "start", "class": "0", "FOR": "2", "AGI": "1",
+            "VIG": "0", "INT": "0", "ESP": "0", "save_remaining": "1",
+        })
+        self.assertEqual(status, 200)
+        token = re.search(r'name="token" value="([^"]+)"', html).group(1)
+        session = servidor.SESSIONS[token]
+        self.assertEqual(session.distribution, (2, 1, 0, 0, 0))
+        self.assertEqual(session.attribute_points, 3)
+        self.assertIn("Pontos de atributo guardados: 3", html)
+
+        session.battle = rules.replace(session.battle, enemy_hp=0)
+        html = servidor.battle_page(token, session)
+        self.assertIn("Pontos de atributo disponíveis: 3", html)
+        self.assertIn('name="action" value="allocate"', html)
+        status, html = self.post({
+            "action": "allocate", "stat": "0", "token": token,
+            "revision": str(session.revision),
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(session.distribution, (3, 1, 0, 0, 0))
+        self.assertEqual(session.attribute_points, 2)
+
+    def test_start_reports_missing_empty_invalid_and_excessive_values_without_session(self):
+        cases = (
+            (
+                {"action": "start", "class": "0", "FOR": "2"},
+                "Faltam 4 pontos", "FOR (base 6): 8 (+2)",
+            ),
+            (
+                {"action": "start", "class": "0", "FOR": "2", "AGI": ""},
+                "Faltam 4 pontos", "FOR (base 6): 8 (+2)",
+            ),
+            (
+                {"action": "start", "class": "0", "FOR": "7"},
+                "excede os pontos disponíveis", "FOR (base 6): 13 (+7)",
+            ),
+            (
+                {"action": "start", "class": "0", "FOR": "abc", "AGI": "2"},
+                "valor de atributo era inválido", "AGI (base 5): 7 (+2)",
+            ),
+        )
+        for form, message, preserved in cases:
+            with self.subTest(form=form):
+                status, html = self.post(form)
+                self.assertEqual(status, 200)
+                self.assertIn("Classe selecionada: Agricultor", html)
+                self.assertIn(message, html)
+                self.assertIn(preserved, html)
+                self.assertFalse(servidor.SESSIONS)
+
+    def test_zero_distribution_can_explicitly_save_all_points_for_every_class(self):
+        for class_index, entry in enumerate(game_data.CLASSES):
+            with self.subTest(class_name=entry[0]):
+                status, html, _ = servidor._process_post({
+                    "action": "start", "class": str(class_index), "save_remaining": "1",
+                })
+                self.assertEqual(status, 200)
+                token = re.search(r'name="token" value="([^"]+)"', html).group(1)
+                session = servidor.SESSIONS[token]
+                self.assertEqual(session.distribution, (0, 0, 0, 0, 0))
+                self.assertEqual(
+                    session.attribute_points, gerar.class_points(entry[0]),
+                )
+                servidor.SESSIONS.clear()
 
     def test_form_content_types_http_and_wsgi(self):
         for content_type in (

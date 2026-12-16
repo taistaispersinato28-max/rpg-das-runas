@@ -64,7 +64,7 @@ TESTES
 - .nojekyll e manifest.json estão presentes.
 
 SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
-- 50 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+- 53 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
 - Formulários URL-encoded foram simulados com cabeçalho normal, charset,
   Content-Type ausente, separador final e ordem diferente. Formulários text/plain
@@ -79,6 +79,10 @@ SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
   exercitam `+` e `-` para os cinco atributos em todas as 50 classes, limites,
   ausência de sessão antes de COMEÇAR e correspondência entre os pontos escolhidos
   e os atributos da sessão iniciada.
+- O início preserva a classe e os valores válidos em fichas incompletas, ausentes,
+  vazias, inválidas ou excedidas; só cria sessão depois de completar a distribuição
+  ou escolher explicitamente guardar o saldo. Testes verificam o saldo na sessão,
+  sua liberação para alocação após vitória e o fluxo nas 50 classes.
 - O parser legado aceita `change=FOR:1` e `change=FOR:-1`, sem relaxar a lista
   de campos nem os padrões por ação; testes cobrem URL-encoded, `text/plain`
   em pares e linhas CRLF/LF, Content-Type ausente e dados duplicados/inválidos.
@@ -106,8 +110,9 @@ SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
 - Smoke test local via Waitress: /health e menu responderam HTTP 200; cabeçalhos
   de segurança foram enviados; formulários HTML funcionaram sem JavaScript.
 - A verificação pública do workflow testa o link do portal, /health, seleção
-  com Content-Type vazio, criação de ficha, retratos do jogador/inimigo, troca inválida sem alteração de
-  HP/tabuleiro/turno e uma jogada válida; consulte o resultado no Actions após
+  com Content-Type vazio, início com pontos restantes guardados, criação de ficha,
+  retratos do jogador/inimigo, troca inválida sem alteração de HP/tabuleiro/turno
+  e uma jogada válida; consulte o resultado no Actions após
   a publicação.
 - Navegador em 240x320: o menu e o combate mantiveram 240 px de largura; uma
   troca inválida não alterou HP/tabuleiro e uma troca válida resolveu o combate.

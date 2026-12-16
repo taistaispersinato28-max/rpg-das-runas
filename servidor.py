@@ -36,7 +36,7 @@ STATS = ("FOR", "AGI", "VIG", "INT", "ESP")
 LEGACY_FIELDS = {
     "choose": ({"class"}, set()),
     "adjust_initial": ({"class", *STATS, "change"}, set()),
-    "start": ({"class", *STATS}, set()),
+    "start": ({"class"}, {*STATS, "save_remaining"}),
     "select": ({"token", "revision", "position"}, set()),
     "move": ({"token", "revision", "direction"}, {"wildcard_choice"}),
     "skill": ({"token", "revision"}, set()),
@@ -53,7 +53,8 @@ LEGACY_FIELDS = {
 }
 LEGACY_VALUE_PATTERNS = {
     "class": r"[0-9]{1,3}",
-    **{stat: r"-?[0-9]{1,3}" for stat in STATS},
+    **{stat: r"[ \t]*-?[0-9]{0,3}[ \t]*" for stat in STATS},
+    "save_remaining": r"1",
     "change": r"(?:FOR|AGI|VIG|INT|ESP):(?:-1|1)",
     "token": r"[A-Za-z0-9_-]{43}",
     "revision": r"[0-9]{1,20}",
@@ -230,12 +231,17 @@ def reward_victory(session):
     return f'Recompensa: {enemy["xp"]} XP e {coin_reward} moedas.'
 
 
-def new_session(class_index, distribution):
+def new_session(class_index, distribution, attribute_points=0):
     if not 0 <= class_index < len(game_data.CLASSES):
         raise ValueError("Classe inválida.")
     name, _, _, base, _, _ = game_data.CLASSES[class_index]
-    if (len(distribution) != 5 or any(not isinstance(value, int) or value < 0 for value in distribution)
-            or sum(distribution) != gerar.class_points(name)):
+    if (
+        len(distribution) != len(STATS)
+        or any(not isinstance(value, int) or value < 0 for value in distribution)
+        or not isinstance(attribute_points, int)
+        or attribute_points < 0
+        or sum(distribution) + attribute_points != gerar.class_points(name)
+    ):
         raise ValueError("Distribua exatamente os pontos disponíveis.")
     values = game_rules.calculate_stats(base, distribution)
     enemy_hp = game_data.DYNAMIC_ENCOUNTERS[0]["hp"]
@@ -249,7 +255,36 @@ def new_session(class_index, distribution):
     session.skill_id = f"skill:{class_index}:0"
     session.inventory_weapons = [session.weapon_id]
     session.inventory_relics = []
+    session.attribute_points = attribute_points
     return session
+
+
+def parse_initial_distribution(form):
+    distribution = []
+    for stat in STATS:
+        raw = str(form.get(stat, "")).strip()
+        if not raw:
+            distribution.append(0)
+        elif re.fullmatch(r"[0-9]{1,3}", raw):
+            distribution.append(int(raw))
+        else:
+            raise ValueError("Um dos atributos contém um valor inválido.")
+    return tuple(distribution)
+
+
+def display_initial_distribution(form):
+    values = []
+    invalid = False
+    for stat in STATS:
+        raw = str(form.get(stat, "")).strip()
+        if not raw:
+            values.append(0)
+        elif re.fullmatch(r"[0-9]{1,3}", raw):
+            values.append(int(raw))
+        else:
+            values.append(0)
+            invalid = True
+    return tuple(values), invalid
 
 
 def page(body):
@@ -349,8 +384,7 @@ def class_page(class_index, distribution=None, message=""):
     distribution = distribution or (0, 0, 0, 0, 0)
     if (
         len(distribution) != len(stats)
-        or any(not isinstance(value, int) or value < 0 for value in distribution)
-        or sum(distribution) > points
+        or any(not isinstance(value, int) or not 0 <= value <= 999 for value in distribution)
     ):
         raise ValueError("Distribuição inicial inválida.")
     remaining = points - sum(distribution)
@@ -374,7 +408,7 @@ def class_page(class_index, distribution=None, message=""):
         )
         plus = (
             '<span class="attribute-control attribute-disabled" aria-disabled="true">+</span>'
-            if remaining == 0 else adjustment_link(1, "+")
+            if remaining <= 0 else adjustment_link(1, "+")
         )
         fields += (
             '<p>'
@@ -386,21 +420,35 @@ def class_page(class_index, distribution=None, message=""):
         f'<input type="hidden" name="{stat}" value="{distribution[index]}">'
         for index, stat in enumerate(stats)
     )
-    start_disabled = " disabled" if remaining else ""
+    start_disabled = " disabled" if remaining != 0 else ""
     starter = SKILLS[f"skill:{class_index}:0"]
     notice = f'<p class="notice">{escape(message)}</p>' if message else ""
+    if remaining < 0:
+        points_label = f'<p>Pontos excedidos: {-remaining} de {points}.</p>'
+    else:
+        points_label = f'<p>Pontos restantes: {remaining} de {points}.</p>'
+    save_option = ""
+    if remaining > 0:
+        save_option = (
+            '<form method="post" action="/">'
+            '<input type="hidden" name="action" value="start">'
+            f'<input type="hidden" name="class" value="{class_index}">'
+            f'{start_fields}<input type="hidden" name="save_remaining" value="1">'
+            '<p><button type="submit">COMEÇAR E GUARDAR PONTOS RESTANTES</button></p></form>'
+        )
     return page(
         f'<h1>Classe selecionada: {escape(name)}</h1>'
         f'{notice}'
         f'<p>{escape(description)}</p>{gerar.ascii_player(class_index, name)}'
         f'<p>Arma inicial: {escape(weapon)}. Habilidade: {escape(starter["name"])}.</p>'
-        f'<p>Pontos restantes: {remaining} de {points}.</p>'
+        f'{points_label}'
         '<p>Distribua os pontos com os controles de mais e menos.</p>'
         f'{fields}'
         '<form method="post" action="/">'
         '<input type="hidden" name="action" value="start">'
         f'<input type="hidden" name="class" value="{class_index}">'
         f'{start_fields}<p><button type="submit"{start_disabled}>COMEÇAR</button></p></form>'
+        f'{save_option}'
         '<p><a href="/">Escolher outra classe</a></p>'
     )
 
@@ -484,6 +532,7 @@ def battle_page(token, session, notice=""):
         f'<p>HP: {state.hp}/{state.hp_max} | Escudo {state.shield} | Mana {state.mana}% | '
         f'XP {session.xp}/{xp_for_next_level(session.level)} | {session.coins} moedas</p>'
         f'<p>FOR {stats[0]} AGI {stats[1]} VIG {stats[2]} INT {stats[3]} ESP {stats[4]}</p>'
+        f'<p>Pontos de atributo guardados: {session.attribute_points}</p>'
         f'<p>Arma: {escape(weapon_name)} | Dano A: {values["attack"]} | '
         f'Habilidade: {escape(skill["name"])} | Efeitos: {escape(status_text)}</p></div>'
         f'<p>Região: {escape(enemy["region"])} — {escape(region_description)}</p>'
@@ -960,13 +1009,14 @@ def adjust_initial_response(query):
             raise ValueError
         distribution = tuple(int(form[stat]) for stat in STATS)
         points = gerar.class_points(game_data.CLASSES[class_index][0])
-        if sum(distribution) > points:
-            raise ValueError
         if form["stat"] not in STATS or form["delta"] not in ("-1", "1"):
             raise ValueError
         updated = list(distribution)
         updated[STATS.index(form["stat"])] += int(form["delta"])
-        if updated[STATS.index(form["stat"])] < 0 or sum(updated) > points:
+        if (
+            updated[STATS.index(form["stat"])] < 0
+            or (form["delta"] == "1" and sum(updated) > points)
+        ):
             raise ValueError
         return 200, class_page(class_index, tuple(updated)), "text/html; charset=utf-8"
     except ValueError:
@@ -1121,6 +1171,10 @@ def post_response(path, content_type, content_length, raw, user_agent=""):
                 path, content_type, content_length, user_agent, body_type,
                 "validação do formulário rejeitada",
             )
+            if form.get("action") == "start" and (
+                "<h1>Classe selecionada:" in response[1]
+            ):
+                response = (200, response[1], response[2])
             if "<h1>Nova jornada</h1>" in response[1]:
                 response = (
                     response[0],
@@ -1158,9 +1212,8 @@ def _process_post(form, legacy=False):
             distribution = [
                 int(form.get(stat, "-1")) for stat in stats
             ]
-            points = gerar.class_points(class_name)
-            if any(value < 0 for value in distribution) or sum(distribution) > points:
-                raise ValueError("A distribuição ultrapassa os pontos disponíveis.")
+            if any(value < 0 for value in distribution):
+                raise ValueError("A distribuição não pode conter valores negativos.")
             change = form.get("change", "").split(":")
             if len(change) != 2 or change[0] not in stats:
                 raise ValueError("Atributo inválido.")
@@ -1169,18 +1222,47 @@ def _process_post(form, legacy=False):
             if delta not in (-1, 1):
                 raise ValueError("Ajuste inválido.")
             distribution[stat_index] += delta
-            if distribution[stat_index] < 0 or sum(distribution) > points:
+            if (
+                distribution[stat_index] < 0
+                or (delta == 1 and sum(distribution) > gerar.class_points(class_name))
+            ):
                 raise ValueError("A distribuição ultrapassa os pontos disponíveis.")
             return (
                 200, class_page(class_index, tuple(distribution)),
                 "text/html; charset=utf-8",
             )
         if form.get("action") == "start":
+            class_index = int(form.get("class", "-1"))
+            if not 0 <= class_index < len(game_data.CLASSES):
+                raise ValueError("Classe inválida.")
+            distribution = parse_initial_distribution(form)
+            points = gerar.class_points(game_data.CLASSES[class_index][0])
+            if sum(distribution) > points:
+                raise ValueError("A distribuição excede os pontos disponíveis.")
+            remaining = points - sum(distribution)
+            save_remaining = form.get("save_remaining", "") == "1"
+            if form.get("save_remaining", "") not in ("", "1"):
+                raise ValueError("Opção para guardar pontos inválida.")
+            if remaining and not save_remaining:
+                return (
+                    400,
+                    class_page(
+                        class_index, distribution,
+                        f"Faltam {remaining} pontos. Distribua-os ou escolha "
+                        "COMEÇAR E GUARDAR PONTOS RESTANTES.",
+                    ),
+                    "text/html; charset=utf-8",
+                )
             if len(SESSIONS) >= MAX_SESSIONS:
-                return 503, start_page("Limite de sessões atingido; tente mais tarde."), "text/html; charset=utf-8"
+                return (
+                    503,
+                    class_page(class_index, distribution, "Limite de sessões atingido; tente mais tarde."),
+                    "text/html; charset=utf-8",
+                )
             session = new_session(
-                int(form.get("class", "-1")),
-                tuple(int(form.get(name, "-1")) for name in ("FOR", "AGI", "VIG", "INT", "ESP")),
+                class_index,
+                distribution,
+                remaining if save_remaining else 0,
             )
             token = secrets.token_urlsafe(32)
             SESSIONS[token] = session
@@ -1207,18 +1289,24 @@ def _process_post(form, legacy=False):
             except ValueError:
                 class_index = -1
             if 0 <= class_index < len(game_data.CLASSES):
-                try:
-                    distribution = tuple(int(form.get(stat, "-1")) for stat in STATS)
-                    points = gerar.class_points(game_data.CLASSES[class_index][0])
-                    if any(value < 0 for value in distribution) or sum(distribution) > points:
-                        distribution = None
-                except ValueError:
-                    distribution = None
+                distribution, invalid = display_initial_distribution(form)
                 if form.get("action") == "adjust_initial":
                     message = (
                         "Não foi possível atualizar este atributo. "
                         "Tente novamente; seus pontos foram preservados."
                     )
+                elif invalid:
+                    message = "Um valor de atributo era inválido. Os valores válidos foram preservados."
+                else:
+                    points = gerar.class_points(game_data.CLASSES[class_index][0])
+                    total = sum(distribution)
+                    if total > points:
+                        message = f"A distribuição excede os pontos disponíveis em {total - points}."
+                    else:
+                        message = (
+                            f"Faltam {points - total} pontos. Distribua-os ou escolha "
+                            "COMEÇAR E GUARDAR PONTOS RESTANTES."
+                        )
                 return 400, class_page(class_index, distribution, message), "text/html; charset=utf-8"
         return 400, start_page(message), "text/html; charset=utf-8"
 

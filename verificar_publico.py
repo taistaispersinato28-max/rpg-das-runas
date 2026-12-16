@@ -45,10 +45,15 @@ def request(url, data=None, legacy=False, content_type=None, raw=None):
         return response.read().decode("utf-8")
 
 
-def form_for(html, action):
+def form_for(html, action, required_field=None):
     parser = Forms()
     parser.feed(html)
-    return next(form for form in parser.forms if form.get("action") == action).copy()
+    return next(
+        form for form in parser.forms
+        if form.get("action") == action and (
+            required_field is None or required_field in form
+        )
+    ).copy()
 
 
 def board_from(html):
@@ -91,15 +96,13 @@ def check(portal, campaign):
         legacy_html = request(root, raw=form_body, content_type=content_type)
         if "Classe selecionada: Agricultor" not in legacy_html:
             raise ValueError("Seleção pública com formulário legado não foi aceita.")
-    html = request(urljoin(campaign, "/choose?class=0"))
-    distribution = dict.fromkeys(("FOR", "AGI", "VIG", "INT", "ESP"), 0)
-    for _ in range(6):
-        params = {
-            "class": "0", **distribution, "stat": "FOR", "delta": "1",
-        }
-        html = request(urljoin(campaign, "/adjust-initial?" + urlencode(params)))
-        distribution["FOR"] += 1
-    html = request(root, form_for(html, "start"))
+    html = request(root, {"action": "start", "class": "0", "FOR": "1"})
+    if "Faltam 5 pontos" not in html or "COMEÇAR E GUARDAR PONTOS RESTANTES" not in html:
+        raise ValueError("A ficha pública não preservou uma distribuição incompleta.")
+    saved_start = form_for(html, "start", "save_remaining")
+    html = request(root, saved_start)
+    if "Pontos de atributo guardados: 5" not in html:
+        raise ValueError("A campanha pública não guardou os pontos restantes.")
     board = board_from(html)
     if len(board) != 16:
         raise ValueError("Tabuleiro inicial não encontrado.")
