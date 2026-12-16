@@ -30,7 +30,7 @@ jobs:
         run: python -m unittest -v test_jogo
       - name: Generate site
         env:
-          GAME_URL: ${{ vars.GAME_URL }}
+          GAME_URL: ${{ vars.GAME_URL || 'https://rpg-das-runas-taistaispersinato28-max.onrender.com' }}
         run: python gerar.py
       - name: Verify site
         run: python verificar.py

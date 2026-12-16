@@ -2,7 +2,7 @@ RELATÓRIO DE TESTES — RPG DAS RUNAS
 Data da geração: 16/12/2026
 
 ESCOPO: ESTE RELATÓRIO DESCREVE O TUTORIAL HTML ESTÁTICO GERADO; A CAMPANHA PYTHON É UM PROTÓTIPO LOCAL SEPARADO.
-RESULTADO GERAL: TESTES DO TUTORIAL ESTÁTICO APROVADOS; TESTE NO APARELHO-CLONE E NA URL PÚBLICA PENDENTES
+RESULTADO GERAL: TESTES DO TUTORIAL ESTÁTICO APROVADOS; TESTE NO APARELHO-CLONE E VALIDAÇÃO HTTP PÚBLICA PENDENTES
 
 CONTEÚDO
 - 50 classes.
@@ -62,7 +62,7 @@ TESTES
 - A presença e os cabeçalhos das mídias locais foram conferidos.
 - .nojekyll e manifest.json estão presentes.
 
-PROTÓTIPO DINÂMICO (AINDA NÃO PUBLICADO)
+SERVIDOR DINÂMICO (RENDER INDICA LIVE; VALIDAÇÃO EXTERNA PENDENTE)
 - 33 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
 - O teste de equipamento confirma que trocar para/da arma com bônus de HP recalcula
@@ -86,10 +86,12 @@ PROTÓTIPO DINÂMICO (AINDA NÃO PUBLICADO)
   narrativos exclusivos ou 200 comportamentos distintos.
 - As sessões existem apenas na memória do processo, expiram em 30 minutos de
   inatividade e são perdidas quando o servidor reinicia.
-- O arquivo render.yaml e a configuração de Waitress estão preparados, mas o
-  serviço Render não foi criado porque exige autorização na conta do proprietário.
-- GitHub Pages não executa Python; o menu permanece no tutorial enquanto a
-  variável HTTPS GAME_URL não estiver configurada.
+- O serviço Render foi criado pelo proprietário e o painel mostra estado Live em
+  https://rpg-das-runas-taistaispersinato28-max.onrender.com.
+- A rota pública /health não pôde ser verificada deste ambiente: a resolução DNS
+  falhou. O estado Live do painel não substitui o teste HTTP externo.
+- O workflow do Pages usa a URL Render confirmada como padrão e aceita a variável
+  GAME_URL para substituir o endereço no futuro.
 - O workflow do Pages exige uma ação/aprovação no GitHub Actions nesta sessão.
 - Não houve validação em Android, B40/clone, serviço de hospedagem Python ou URL
   pública para esta versão.
