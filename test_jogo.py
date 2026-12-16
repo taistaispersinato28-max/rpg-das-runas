@@ -13,6 +13,8 @@ import game_data
 import game_rules as rules
 import gerar
 import servidor
+import verificar
+import verificar_publico
 
 
 class PredictableRng:
@@ -185,6 +187,23 @@ class Match3Tests(unittest.TestCase):
         self.assertEqual(used.enemy_hp, 100 - values["special_damage"])
         self.assertEqual(used.turn, state.turn)
 
+    def test_board_with_fewer_than_three_moves_is_renewed_without_extra_attack(self):
+        board = rules.make_playable_board(random.Random(11), with_wildcard=True)
+        limited = rules.make_board("M", 5)[0]
+        replacement = rules.make_playable_board(random.Random(12), with_wildcard=False)
+        values = rules.calculate_stats(game_data.CLASSES[0][3], (6, 0, 0, 0, 0))
+        state = rules.BattleState(board, 26, 26, 100, 100, 0, 0)
+        cascades = ((("M", (0, 1, 2)),),)
+        with patch.object(rules, "resolve_board_move", return_value=(limited, cascades)):
+            with patch.object(rules, "make_playable_board", return_value=replacement) as generate:
+                result, _ = rules.play_battle_move(state, 0, "right", values, 2, random.Random(1))
+        generate.assert_called_once()
+        self.assertEqual(result.board, replacement)
+        self.assertTrue(result.board_refreshed)
+        self.assertEqual(result.turn, 1)
+        self.assertEqual(result.hp, 24)
+        self.assertEqual(result.mana, values["mana_per_match"])
+
     def test_defense_healing_mana_and_victory_order(self):
         board = rules.make_playable_board(random.Random(9))
         values = rules.calculate_stats(game_data.CLASSES[0][3], (6, 0, 0, 0, 0))
@@ -312,9 +331,64 @@ class ServerTests(unittest.TestCase):
         self.assertIn("https://game.example/play?a=1&amp;b=2", links)
         self.assertIn("TUTORIAL ESTÁTICO", links)
 
-        with patch.dict(os.environ, {"GAME_URL": "http://game.example"}):
-            with self.assertRaises(ValueError):
-                gerar.game_entry_links()
+        for invalid in ("http://game.example", "https://user:pass@game.example",
+                        "https://game.example:99999", "https://localhost", "https://bad host"):
+            with self.subTest(invalid=invalid), patch.dict(os.environ, {"GAME_URL": invalid}):
+                self.assertIn("JOGAR (TUTORIAL ESTÁTICO)", gerar.game_entry_links())
+
+    def test_index_verification_checks_campaign_and_separate_tutorial(self):
+        url = "https://game.example/"
+        with patch.dict(os.environ, {"GAME_URL": url}):
+            links = gerar.game_entry_links()
+        verificar.verify_index_menu(links, url)
+        with self.assertRaises(ValueError):
+            verificar.verify_index_menu(links.replace(url, "classes.html"), url)
+        with self.assertRaises(ValueError):
+            verificar.verify_index_menu(links.replace("TUTORIAL ESTÁTICO", "OUTRO"), url)
+
+    def test_public_check_follows_actual_forms_through_one_move(self):
+        portal = "https://portal.example/"
+        campaign = "https://game.example/"
+        with patch.dict(os.environ, {"GAME_URL": campaign}):
+            menu = gerar.game_entry_links()
+
+        def local_request(url, data=None):
+            if url == portal:
+                return menu
+            if url == portal + "classes.html":
+                return "Escolha uma classe"
+            self.assertTrue(url.startswith(campaign))
+            if data is not None:
+                status, html = self.post(data)
+            else:
+                status, _, body = self.get("/" + url[len(campaign):])
+                html = body.decode("utf-8")
+            self.assertEqual(status, 200)
+            return html
+
+        with patch.object(verificar_publico, "request", side_effect=local_request):
+            verificar_publico.check(portal, campaign)
+        self.assertEqual(len(servidor.SESSIONS), 1)
+        self.assertEqual(next(iter(servidor.SESSIONS.values())).battle.turn, 1)
+
+    def test_non_wildcard_move_works_when_wildcard_is_another_neighbor(self):
+        board = tuple("MMAVMMVMV*DVDAVD")
+        session = servidor.new_session(0, (6, 0, 0, 0, 0))
+        session.battle = rules.replace(session.battle, board=board, enemy_hp=100, enemy_max=100)
+        token = "test-token"
+        servidor.SESSIONS[token] = session
+        status, html = self.post({
+            "action": "select", "position": 10, "token": token, "revision": 0,
+        })
+        self.assertEqual(status, 200)
+        self.assertIn('name="wildcard_choice"', html)
+        status, html = self.post({
+            "action": "move", "direction": "right", "wildcard_choice": "A",
+            "token": token, "revision": 1,
+        })
+        self.assertEqual(status, 200)
+        self.assertIn("Combinação válida", html)
+        self.assertEqual(session.battle.turn, 1)
 
     def test_wsgi_app_serves_routes_and_keeps_players_in_separate_sessions(self):
         status, headers, body = self.wsgi_request("GET", "/")

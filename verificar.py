@@ -5,12 +5,14 @@ from __future__ import annotations
 from html.parser import HTMLParser
 from pathlib import Path
 import json
+import os
 import re
 import sys
 import unicodedata
 
 import game_data
 import game_rules
+import gerar
 
 ROOT = Path(__file__).resolve().parent
 SITE = ROOT / "_site"
@@ -31,6 +33,8 @@ class AuditParser(HTMLParser):
         self.radio_inputs = []
         self.boards = []
         self._board = None
+        self.anchors = []
+        self._anchor = None
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -40,6 +44,8 @@ class AuditParser(HTMLParser):
             self.iframes += 1
         if "href" in attrs:
             self.links.append(attrs["href"])
+        if tag == "a":
+            self._anchor = [attrs.get("href", ""), ""]
         if "id" in attrs:
             self.ids.append(attrs["id"])
         if "src" in attrs:
@@ -64,8 +70,29 @@ class AuditParser(HTMLParser):
                 self.handlers.append(key)
 
     def handle_endtag(self, tag):
+        if tag == "a" and self._anchor is not None:
+            self.anchors.append(tuple(self._anchor))
+            self._anchor = None
         if tag == "table" and self._board is not None:
             self._board = None
+
+    def handle_data(self, data):
+        if self._anchor is not None:
+            self._anchor[1] += data
+
+
+def verify_index_menu(text, configured_url):
+    parser = AuditParser()
+    parser.feed(text)
+    anchors = [(href, label.strip()) for href, label in parser.anchors]
+    game_url = gerar.valid_game_url(configured_url)
+    if game_url:
+        if (game_url, "JOGAR (CAMPANHA DINÂMICA)") not in anchors:
+            raise ValueError("JOGAR não aponta para a campanha configurada")
+        if ("classes.html", "TUTORIAL ESTÁTICO") not in anchors:
+            raise ValueError("link separado do tutorial estático ausente")
+    elif ("classes.html", "JOGAR (TUTORIAL ESTÁTICO)") not in anchors:
+        raise ValueError("link do tutorial estático ausente")
 
 
 def fail(message: str) -> None:
@@ -76,6 +103,10 @@ def fail(message: str) -> None:
 def main() -> int:
     if not SITE.is_dir():
         fail("execute python gerar.py antes de verificar.")
+    try:
+        verify_index_menu((SITE / "index.html").read_text(encoding="utf-8"), os.environ.get("GAME_URL", ""))
+    except ValueError as error:
+        fail(str(error))
 
     if len(game_data.CLASSES) != 50:
         fail("devem existir exatamente 50 classes")

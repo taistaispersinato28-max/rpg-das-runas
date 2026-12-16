@@ -187,21 +187,38 @@ def ascii_enemy(index: int, name: str) -> str:
     return f"<pre>{art}\n   {escape(name)}</pre>"
 
 
+def valid_game_url(value: str) -> str:
+    game_url = value.strip()
+    if not game_url or any(char.isspace() or ord(char) < 32 for char in game_url) or "\\" in game_url:
+        return ""
+    try:
+        parsed = urlsplit(game_url)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return ""
+    if (
+        parsed.scheme.lower() != "https"
+        or not hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or port == 0
+        or len(hostname) > 253
+        or not re.fullmatch(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+", hostname)
+        or any(not label or label.startswith("-") or label.endswith("-") or len(label) > 63
+               for label in hostname.split("."))
+    ):
+        return ""
+    return game_url
+
+
 def game_entry_links() -> str:
-    game_url = os.environ.get("GAME_URL", "").strip()
+    game_url = valid_game_url(os.environ.get("GAME_URL", ""))
     if not game_url:
         return (
             '<p><a class="menu" href="classes.html">JOGAR (TUTORIAL ESTÁTICO)</a></p>'
-            '<p>A campanha dinâmica ainda aguarda publicação em um servidor Python.</p>'
+            '<p>A campanha dinâmica ainda aguarda publicação ou configuração do endereço.</p>'
         )
-    parsed = urlsplit(game_url)
-    if (
-        parsed.scheme.lower() != "https"
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
-    ):
-        raise ValueError("GAME_URL deve ser uma URL HTTPS válida, sem credenciais.")
     return (
         f'<p><a class="menu" href="{escape(game_url, quote=True)}">'
         'JOGAR (CAMPANHA DINÂMICA)</a></p>'
@@ -629,6 +646,11 @@ def build_merchant_index() -> None:
 
 
 def main() -> int:
+    game_url = valid_game_url(os.environ.get("GAME_URL", ""))
+    if game_url:
+        print(f"Campanha configurada no host HTTPS: {urlsplit(game_url).hostname}")
+    else:
+        print("Campanha não configurada ou URL inválida; mantendo o tutorial estático.")
     reset_site()
     for folder in ("fichas", "batalhas", "inventarios", "mercadores"):
         (SITE / folder).mkdir()

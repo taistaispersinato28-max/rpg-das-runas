@@ -63,7 +63,7 @@ TESTES
 - .nojekyll e manifest.json estão presentes.
 
 SERVIDOR DINÂMICO (RENDER INDICA LIVE; VALIDAÇÃO EXTERNA PENDENTE)
-- 33 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+- 37 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
 - O teste de equipamento confirma que trocar para/da arma com bônus de HP recalcula
   o HP máximo e o HP atual sem ultrapassar o novo limite.
@@ -75,6 +75,8 @@ SERVIDOR DINÂMICO (RENDER INDICA LIVE; VALIDAÇÃO EXTERNA PENDENTE)
   usa a porta do ambiente e expõe /health.
 - Smoke test local via Waitress: /health e menu responderam HTTP 200; cabeçalhos
   de segurança foram enviados; formulários HTML funcionaram sem JavaScript.
+- A verificação pública do workflow testa também o link do portal, /health,
+  criação de ficha e uma jogada; o resultado precisa ser consultado no Actions.
 - Navegador em 240x320: o menu e o combate mantiveram 240 px de largura; uma
   troca inválida não alterou HP/tabuleiro e uma troca válida resolveu o combate.
 - O servidor local usa Python e formulários HTML, sem JavaScript no navegador.

@@ -115,6 +115,11 @@ def matching_moves(board):
     return moves
 
 
+def has_playable_moves(board):
+    moves = matching_moves(board)
+    return len(moves) >= 3 and len({group[0] for move in moves for group in move[3]}) >= 2
+
+
 def cascade_groups(board, wildcard_choice=None):
     if wildcard_choice is not None or SPECIAL_RUNE not in board:
         return match_groups(board, wildcard_choice)
@@ -170,8 +175,7 @@ def make_playable_board(rng, size=4, with_wildcard=False):
         board = tuple(board)
         if not set(SYMBOLS) <= set(board) or match_groups(board):
             continue
-        moves = matching_moves(board)
-        if len(moves) >= 3 and len({group[0] for move in moves for group in move[3]}) >= 2:
+        if has_playable_moves(board):
             return board
     raise RuntimeError("Não foi possível gerar um tabuleiro jogável.")
 
@@ -265,6 +269,7 @@ class BattleState:
     mana: int
     turn: int = 0
     statuses: tuple[tuple[str, int, int], ...] = ()
+    board_refreshed: bool = False
 
 
 SKILL_KINDS = {
@@ -401,13 +406,14 @@ def play_battle_move(
             next_statuses.append((name, amount, turns))
         elif turns > 1:
             next_statuses.append((name, amount, turns - 1))
-    if hp > 0 and enemy_hp > 0 and not matching_moves(board):
+    board_refreshed = hp > 0 and enemy_hp > 0 and not has_playable_moves(board)
+    if board_refreshed:
         board = make_playable_board(
             rng, size=board_size(board), with_wildcard=SPECIAL_RUNE in board
         )
     return replace(
         state, board=board, hp=hp, enemy_hp=enemy_hp, shield=shield, mana=mana,
-        turn=state.turn + 1, statuses=tuple(next_statuses),
+        turn=state.turn + 1, statuses=tuple(next_statuses), board_refreshed=board_refreshed,
     ), cascades
 
 

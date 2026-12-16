@@ -41,7 +41,7 @@ A runa especial * está planejada, mas não aparece nos tabuleiros ativos desta 
 
 ### Campanha dinâmica experimental
 
-O servidor Python separado inicia uma sessão com tabuleiro gerado sem trios prontos e com ao menos três trocas possíveis. As batalhas começam em 4x4; o tabuleiro cresce para 5x5 após 15 vitórias e 6x6 após 35. A runa `*` pode ser trocada por A, D, V ou M; combinações, gravidade, reposição e cascatas são resolvidas antes de uma única resposta inimiga. A casa compartilhada por linhas cruzadas conta uma vez por runa. O escudo é consumido ou descartado após a próxima resposta. Se não restar jogada válida, um novo tabuleiro é gerado.
+O servidor Python separado inicia uma sessão com tabuleiro gerado sem trios prontos e com ao menos três trocas possíveis de dois tipos. As batalhas começam em 4x4; o tabuleiro cresce para 5x5 após 15 vitórias e 6x6 após 35. A runa `*` pode ser trocada por A, D, V ou M; combinações, gravidade, reposição e cascatas são resolvidas antes de uma única resposta inimiga. A casa compartilhada por linhas cruzadas conta uma vez por runa. O escudo é consumido ou descartado após a próxima resposta. Se restarem menos de três trocas ou menos de dois tipos combináveis, um novo tabuleiro é gerado sem penalidade adicional.
 
 Após vitórias, a campanha concede XP e moedas, dá dois pontos de atributo por nível e mantém o progresso na sessão. HP e recompensas sobem a cada três vitórias; o ataque aumenta a cada nove. A região muda a cada cinco vitórias, mas ainda não possui regras ou encontros exclusivos. A cada transição há 30% de chance de mercador, sem visitas consecutivas. O mercador vende duas armas/ferramentas e uma relíquia aleatórias; o custo é descontado imediatamente e duplicatas não podem ser compradas.
 

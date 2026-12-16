@@ -620,10 +620,21 @@ def apply_action(session, form):
         values = current_values(session)
         before = session.battle
         enemy = encounter_stats(session)
+        direction = form.get("direction", "")
+        neighbor = game_rules.adjacent_position(
+            session.selected, direction, game_rules.board_size(before.board)
+        )
+        wildcard_choice = form.get("wildcard_choice") or None
+        if wildcard_choice is not None and wildcard_choice not in game_rules.SYMBOLS:
+            raise ValueError("Escolha uma runa básica para o coringa.")
+        if neighbor is None or game_rules.SPECIAL_RUNE not in (
+            before.board[session.selected], before.board[neighbor]
+        ):
+            wildcard_choice = None
         state, cascades = game_rules.play_battle_move(
-            before, session.selected, form.get("direction", ""),
+            before, session.selected, direction,
             values, enemy["attack"], RNG,
-            form.get("wildcard_choice") or None,
+            wildcard_choice,
             enemy_defense=enemy["defense"], enemy_ability=enemy["ability"],
         )
         session.battle = state
@@ -636,6 +647,8 @@ def apply_action(session, form):
                 f"HP do jogador: {before.hp} para {state.hp}; "
                 f"mana: {before.mana}% para {state.mana}%."
             )
+            if state.board_refreshed:
+                session.message += " Tabuleiro renovado para manter jogadas disponíveis."
             if state.enemy_hp == 0 and state.hp > 0:
                 session.message += " " + reward_victory(session)
         else:
@@ -781,7 +794,7 @@ def start_next_battle(session):
     size = board_size_for_victories(session.victories)
     session.battle = replace(
         session.battle, board=game_rules.make_playable_board(RNG, size=size, with_wildcard=True), enemy_hp=enemy["hp"],
-        enemy_max=enemy["hp"], shield=0, turn=0, statuses=()
+        enemy_max=enemy["hp"], shield=0, turn=0, statuses=(), board_refreshed=False
     )
     session.selected = None
     if session.battle.hp > 0:
