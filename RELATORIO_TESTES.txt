@@ -64,7 +64,7 @@ TESTES
 - .nojekyll e manifest.json estão presentes.
 
 SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
-- 47 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+- 50 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
 - Formulários URL-encoded foram simulados com cabeçalho normal, charset,
   Content-Type ausente, separador final e ordem diferente. Formulários text/plain
@@ -75,6 +75,13 @@ SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
 - A escolha de classe agora tem rota GET estritamente limitada a um único índice
   numérico válido. Testes cobrem classe inicial, intermediária, final e índices
   inválidos/duplicados; a lista suspensa e o botão foram preservados.
+- Os controles iniciais de atributos usam `/adjust-initial` por GET. Testes
+  exercitam `+` e `-` para os cinco atributos em todas as 50 classes, limites,
+  ausência de sessão antes de COMEÇAR e correspondência entre os pontos escolhidos
+  e os atributos da sessão iniciada.
+- O parser legado aceita `change=FOR:1` e `change=FOR:-1`, sem relaxar a lista
+  de campos nem os padrões por ação; testes cobrem URL-encoded, `text/plain`
+  em pares e linhas CRLF/LF, Content-Type ausente e dados duplicados/inválidos.
 - Formatos não suportados, dados binários, percentuais malformados, campos
   duplicados, extras ou ausentes e limites de tamanho/campos são rejeitados.
   Logs de falha contêm método, rota, Content-Type, tamanho, User-Agent, tipo de

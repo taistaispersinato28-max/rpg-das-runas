@@ -12,7 +12,7 @@ import re
 import secrets
 import threading
 import time
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import game_data
 import game_rules
@@ -259,7 +259,11 @@ def page(body):
             '<link rel="icon" href="data:,">'
             '<style>body{font:16px sans-serif;max-width:480px;margin:auto;padding:8px;'
             'background:#0d1420;color:#efe7c8}a{color:#84d8cb}button,input,select{font:inherit}'
-            'button{min-width:40px;min-height:36px}table{width:100%;table-layout:fixed;'
+            'button{min-width:40px;min-height:36px}'
+            '.attribute-control{display:inline-block;box-sizing:border-box;width:40px;'
+            'height:36px;line-height:34px;text-align:center;border:1px solid #697386;'
+            'color:inherit;text-decoration:none}.attribute-disabled{opacity:.5}'
+            'table{width:100%;table-layout:fixed;'
             'border-collapse:collapse;text-align:center}td{border:1px solid #697386}'
             '.board td{padding:1px}.board td button{width:100%;min-width:0;min-height:32px;padding:2px}'
             'pre{font:12px monospace;white-space:pre-wrap;overflow-wrap:anywhere}'
@@ -352,21 +356,31 @@ def class_page(class_index, distribution=None, message=""):
     remaining = points - sum(distribution)
     fields = ""
     for index, stat in enumerate(stats):
-        controls = "".join(
-            f'<input type="hidden" name="{field}" value="{distribution[field_index]}">'
-            for field_index, field in enumerate(stats)
+        def adjustment_link(delta, label):
+            query = urlencode({
+                "class": class_index,
+                **dict(zip(stats, distribution)),
+                "stat": stat,
+                "delta": delta,
+            })
+            return (
+                f'<a class="attribute-control" href="/adjust-initial?{escape(query, quote=True)}">'
+                f'{label}</a>'
+            )
+
+        minus = (
+            '<span class="attribute-control attribute-disabled" aria-disabled="true">-</span>'
+            if distribution[index] == 0 else adjustment_link(-1, "-")
         )
-        minus_disabled = " disabled" if distribution[index] == 0 else ""
-        plus_disabled = " disabled" if remaining == 0 else ""
+        plus = (
+            '<span class="attribute-control attribute-disabled" aria-disabled="true">+</span>'
+            if remaining == 0 else adjustment_link(1, "+")
+        )
         fields += (
-            '<form method="post" action="/">'
-            '<input type="hidden" name="action" value="adjust_initial">'
-            f'<input type="hidden" name="class" value="{class_index}">{controls}'
+            '<p>'
             f'<label>{stat} (base {base[index]}): {base[index] + distribution[index]} '
-            f'(+{distribution[index]})</label> '
-            f'<button type="submit" name="change" value="{stat}:-1"{minus_disabled}>-</button>'
-            f'<button type="submit" name="change" value="{stat}:1"{plus_disabled}>+</button>'
-            '</form>'
+            f'(+{distribution[index]})</label> {minus}{plus}'
+            '</p>'
         )
     start_fields = "".join(
         f'<input type="hidden" name="{stat}" value="{distribution[index]}">'
@@ -883,6 +897,8 @@ def start_next_battle(session):
 
 def get_response(path):
     request_path = urlsplit(path)
+    if request_path.path == "/adjust-initial":
+        return adjust_initial_response(request_path.query)
     if request_path.path == "/choose":
         try:
             fields = parse_qsl(
@@ -920,9 +936,59 @@ def get_response(path):
     return 404, page("<h1>Página não encontrada.</h1>"), "text/html; charset=utf-8"
 
 
+def adjust_initial_response(query):
+    class_index = None
+    distribution = None
+    try:
+        if not query or len(query) > 512:
+            raise ValueError
+        pairs = parse_qsl(
+            query, keep_blank_values=True, max_num_fields=8,
+            strict_parsing=True, errors="strict",
+        )
+        if len(pairs) != 8 or len({key for key, _ in pairs}) != 8:
+            raise ValueError
+        form = dict(pairs)
+        if set(form) != {"class", *STATS, "stat", "delta"}:
+            raise ValueError
+        if not re.fullmatch(r"[0-9]{1,2}", form["class"]):
+            raise ValueError
+        class_index = int(form["class"])
+        if not 0 <= class_index < len(game_data.CLASSES):
+            raise ValueError
+        if any(not re.fullmatch(r"[0-9]{1,3}", form[stat]) for stat in STATS):
+            raise ValueError
+        distribution = tuple(int(form[stat]) for stat in STATS)
+        points = gerar.class_points(game_data.CLASSES[class_index][0])
+        if sum(distribution) > points:
+            raise ValueError
+        if form["stat"] not in STATS or form["delta"] not in ("-1", "1"):
+            raise ValueError
+        updated = list(distribution)
+        updated[STATS.index(form["stat"])] += int(form["delta"])
+        if updated[STATS.index(form["stat"])] < 0 or sum(updated) > points:
+            raise ValueError
+        return 200, class_page(class_index, tuple(updated)), "text/html; charset=utf-8"
+    except ValueError:
+        if class_index is not None and distribution is not None:
+            return (
+                400,
+                class_page(
+                    class_index, distribution,
+                    "Não foi possível atualizar este atributo. Tente novamente; seus pontos foram preservados.",
+                ),
+                "text/html; charset=utf-8",
+            )
+        return (
+            400,
+            start_page("Não foi possível atualizar os atributos. Escolha novamente uma classe."),
+            "text/html; charset=utf-8",
+        )
+
+
 def _parse_urlencoded(raw):
     raw = raw.strip(b"\r\n").rstrip(b"&")
-    if not raw or not re.fullmatch(rb"[A-Za-z0-9._~%+&=-]+", raw):
+    if not raw or not re.fullmatch(rb"[A-Za-z0-9._~%+&=:-]+", raw):
         raise ValueError("Formato de envio não reconhecido.")
     if re.search(rb"%(?![0-9A-Fa-f]{2})", raw):
         raise ValueError("Formato de envio não reconhecido.")
@@ -942,13 +1008,15 @@ def _parse_urlencoded(raw):
 
 
 def _parse_text_form(raw):
+    if b"\n" not in raw and b"\r" not in raw and b"&" in raw:
+        return _parse_urlencoded(raw)
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         text = raw.decode("latin-1")
-    if "\x00" in text or "\r" in text.replace("\r\n", ""):
+    if "\x00" in text:
         raise ValueError("Formato de envio não reconhecido.")
-    text = text.replace("\r\n", "\n")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     lines = text.split("\n")
     while lines and not lines[-1]:
         lines.pop()
@@ -1020,6 +1088,16 @@ def _log_post_rejection(path, content_type, content_length, user_agent, body_typ
     LOGGER.warning(
         "POST rejeitado: rota=%s Content-Type=%s Content-Length=%s User-Agent=%s corpo=%s motivo=%s",
         route, media_type, safe_length, agent, body_type, error,
+    )
+
+
+def _log_get_rejection(path, user_agent):
+    route = urlsplit(path).path
+    agent = re.sub(r"[^ -~]", "?", user_agent)[:160]
+    query_length = len(urlsplit(path).query.encode("utf-8"))
+    LOGGER.warning(
+        "GET rejeitado: rota=%s query-size=%d User-Agent=%s motivo=validação de atributo",
+        route, query_length, agent,
     )
 
 
@@ -1136,6 +1214,11 @@ def _process_post(form, legacy=False):
                         distribution = None
                 except ValueError:
                     distribution = None
+                if form.get("action") == "adjust_initial":
+                    message = (
+                        "Não foi possível atualizar este atributo. "
+                        "Tente novamente; seus pontos foram preservados."
+                    )
                 return 400, class_page(class_index, distribution, message), "text/html; charset=utf-8"
         return 400, start_page(message), "text/html; charset=utf-8"
 
@@ -1155,6 +1238,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         status, content, content_type = get_response(self.path)
+        if status == 400 and urlsplit(self.path).path == "/adjust-initial":
+            _log_get_rejection(self.path, self.headers.get("User-Agent", ""))
         self.respond(status, content, content_type)
 
     def do_POST(self):
@@ -1187,6 +1272,8 @@ def application(environ, start_response):
         path += "?" + environ["QUERY_STRING"]
     if method == "GET":
         status, content, content_type = get_response(path)
+        if status == 400 and urlsplit(path).path == "/adjust-initial":
+            _log_get_rejection(path, environ.get("HTTP_USER_AGENT", ""))
     elif method == "POST":
         content_length = environ.get("CONTENT_LENGTH", "")
         try:

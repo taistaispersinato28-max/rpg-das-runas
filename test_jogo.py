@@ -746,7 +746,7 @@ class ServerTests(unittest.TestCase):
             status, html, _ = servidor.post_response("/", "", str(len(raw)), raw)
             self.assertEqual(status, 400)
             self.assertNotIn("Traceback", html)
-        raw = b"action=choose&class=1&"
+        raw = b"action=choose\r\nclass=1\r\nextra"
         with self.assertLogs("servidor", level="WARNING") as logs:
             status, html, _ = servidor.post_response(
                 "/", "text/plain", str(len(raw)), raw, "Legacy-Browser/1.0",
@@ -837,9 +837,113 @@ class ServerTests(unittest.TestCase):
         self.assertIn("Enxada de Carvalho", html)
         self.assertIn("FOR (base 6)", html)
         self.assertIn("Pontos restantes: 6 de 6", html)
-        self.assertIn('value="FOR:1"', html)
-        self.assertIn('value="FOR:-1" disabled', html)
+        self.assertIn('href="/adjust-initial?', html)
+        self.assertIn('stat=FOR&amp;delta=1', html)
+        self.assertIn('attribute-disabled" aria-disabled="true">-</span>', html)
         self.assertFalse(servidor.SESSIONS)
+
+    def test_legacy_adjust_initial_accepts_colon_and_text_serializations(self):
+        stats = ("FOR", "AGI", "VIG", "INT", "ESP")
+        base_fields = {"action": "adjust_initial", "class": "0"}
+        base_fields.update(dict.fromkeys(stats, "0"))
+        base_fields["change"] = "FOR:1"
+        query_body = urlencode(base_fields).replace("%3A", ":").encode()
+        line_crlf = "\r\n".join(f"{key}={value}" for key, value in base_fields.items()).encode()
+        line_lf = "\n".join(f"{key}={value}" for key, value in base_fields.items()).encode()
+        cases = (
+            ("application/x-www-form-urlencoded", urlencode(base_fields).encode()),
+            ("text/plain", query_body),
+            ("text/plain", line_crlf),
+            ("text/plain", line_lf),
+            ("", query_body),
+        )
+        for content_type, raw in cases:
+            with self.subTest(content_type=content_type, raw=raw[:45]):
+                status, html, _ = servidor.post_response(
+                    "/", content_type, str(len(raw)), raw,
+                )
+                self.assertEqual(status, 200)
+                self.assertIn("FOR (base 6): 7 (+1)", html)
+                for stat, base in zip(stats[1:], (5, 7, 3, 5)):
+                    self.assertIn(f"{stat} (base {base}): {base} (+0)", html)
+        self.assertFalse(servidor.SESSIONS)
+
+    def test_get_attribute_links_cover_each_stat_and_class_with_limits(self):
+        stats = ("FOR", "AGI", "VIG", "INT", "ESP")
+        for class_index, class_entry in enumerate(game_data.CLASSES):
+            points = gerar.class_points(class_entry[0])
+            distribution = dict.fromkeys(stats, 0)
+            for stat in stats:
+                params = {
+                    "class": class_index, **distribution, "stat": stat, "delta": 1,
+                }
+                status, html, _ = servidor.get_response(
+                    "/adjust-initial?" + urlencode(params),
+                )
+                self.assertEqual(status, 200, (class_index, stat, "+"))
+                distribution[stat] += 1
+                self.assertIn(f"(+1)</label>", html)
+                params.update(distribution)
+                params["delta"] = -1
+                status, html, _ = servidor.get_response(
+                    "/adjust-initial?" + urlencode(params),
+                )
+                self.assertEqual(status, 200, (class_index, stat, "-"))
+                distribution[stat] -= 1
+                self.assertIn("Pontos restantes:", html)
+            self.assertEqual(sum(distribution.values()), 0)
+            self.assertEqual(points, gerar.class_points(class_entry[0]))
+
+            full = dict.fromkeys(stats, 0)
+            full[stats[0]] = points
+            query = urlencode({
+                "class": class_index, **full, "stat": stats[1], "delta": 1,
+            })
+            status, html, _ = servidor.get_response("/adjust-initial?" + query)
+            self.assertEqual(status, 400)
+            self.assertIn("seus pontos foram preservados", html)
+        zero_stat = dict.fromkeys(stats, 0)
+        status, _, _ = servidor.get_response(
+            "/adjust-initial?" + urlencode({
+                "class": 0, **zero_stat, "stat": "FOR", "delta": -1,
+            }),
+        )
+        self.assertEqual(status, 400)
+        self.assertFalse(servidor.SESSIONS)
+
+    def test_get_adjusted_attributes_are_used_when_campaign_starts(self):
+        class_index = 1
+        distribution = dict.fromkeys(("FOR", "AGI", "VIG", "INT", "ESP"), 0)
+        html = servidor.get_response(f"/choose?class={class_index}")[1]
+        self.assertFalse(servidor.SESSIONS)
+        for stat in distribution:
+            params = {
+                "class": class_index, **distribution, "stat": stat, "delta": 1,
+            }
+            html = servidor.get_response(
+                "/adjust-initial?" + urlencode(params),
+            )[1]
+            distribution[stat] += 1
+        self.assertEqual(sum(distribution.values()), gerar.class_points(
+            game_data.CLASSES[class_index][0],
+        ))
+        self.assertFalse(servidor.SESSIONS)
+        start_form = verificar_publico.form_for(html, "start")
+        status, battle_html, _ = servidor.post_response(
+            "/", "application/x-www-form-urlencoded",
+            str(len(urlencode(start_form).encode())),
+            urlencode(start_form).encode(),
+        )
+        self.assertEqual(status, 200)
+        token = re.search(r'name="token" value="([^"]+)"', battle_html).group(1)
+        session = servidor.SESSIONS[token]
+        expected = tuple(distribution[stat] for stat in ("FOR", "AGI", "VIG", "INT", "ESP"))
+        self.assertEqual(session.distribution, expected)
+        base = game_data.CLASSES[class_index][3]
+        self.assertEqual(
+            servidor.current_values(session)["stats"],
+            rules.calculate_stats(base, expected)["stats"],
+        )
 
     def test_initial_attribute_plus_minus_controls_enforce_point_limits(self):
         status, _ = self.post({"action": "choose", "class": "0"})

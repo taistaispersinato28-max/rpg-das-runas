@@ -92,10 +92,13 @@ def check(portal, campaign):
         if "Classe selecionada: Agricultor" not in legacy_html:
             raise ValueError("Seleção pública com formulário legado não foi aceita.")
     html = request(urljoin(campaign, "/choose?class=0"))
+    distribution = dict.fromkeys(("FOR", "AGI", "VIG", "INT", "ESP"), 0)
     for _ in range(6):
-        form = form_for(html, "adjust_initial")
-        form["change"] = "FOR:1"
-        html = request(root, form)
+        params = {
+            "class": "0", **distribution, "stat": "FOR", "delta": "1",
+        }
+        html = request(urljoin(campaign, "/adjust-initial?" + urlencode(params)))
+        distribution["FOR"] += 1
     html = request(root, form_for(html, "start"))
     board = board_from(html)
     if len(board) != 16:
