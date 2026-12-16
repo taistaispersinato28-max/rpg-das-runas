@@ -115,6 +115,18 @@ STATUS_LABELS = {
     "dodge": "esquiva pronta",
     "coin_bonus": "bônus de moedas",
 }
+REGION_SCENES = {
+    "Bosque Antigo": ("Árvores antigas cercam uma trilha estreita.", "  /\\   /\\\n /  \\_/  \\\n   ||  ||"),
+    "Pedreira Cinzenta": ("Paredões de pedra cercam o caminho.", "   ____\n _/    \\_\n/  _  _  \\"),
+    "Brejo das Lanternas": ("Água rasa e juncos cobrem o brejo.", " ~  |  ~\n~~~ | ~~~\n  _/ \\_"),
+    "Ruínas do Norte": ("Muros antigos escondem passagens quebradas.", "  _[]_[]_\n /_  _  _\\\n   /_/"),
+    "Costa Nebulosa": ("A névoa cobre a costa e as ondas.", " ~~~~~~~~\n  ~  /\\ ~\n~~~~/  \\~"),
+    "Cavernas de Sal": ("Cristais de sal brilham nas paredes.", "   /\\\n _/  \\_\n/      \\"),
+    "Campos do Crepúsculo": ("O vento atravessa os campos abertos.", "  \\\\ | //\n   \\ |/\n----\\|/----"),
+    "Vale das Raízes": ("Raízes largas cruzam o fundo do vale.", "  \\ | /\n---\\|/---\n  / | \\"),
+    "Desfiladeiro Rubro": ("Uma passagem estreita corta as encostas.", " \\      /\n  \\    /\n   \\__/"),
+    "Planície das Estrelas": ("A planície se abre sob o céu noturno.", " .  *  .\n---  O  ---\n .  *  ."),
+}
 
 
 def current_values(session):
@@ -256,9 +268,14 @@ def menu_page():
 def settings_page():
     return page(
         '<h1>Configurações</h1>'
-        '<p>Nesta versão experimental não há opções que alterem as regras ou a interface.</p>'
-        '<p>O áudio é iniciado manualmente na página de música.</p>'
-        '<p><a href="/">Menu principal</a></p>'
+        '<h2>Música</h2>'
+        '<p>Inicie ou pause a trilha pelos controles do player.</p>'
+        '<audio controls loop preload="none" style="width:100%">'
+        '<source src="/assets/tema-rpg.mp3" type="audio/mpeg">'
+        '<source src="/assets/tema-rpg.wav" type="audio/wav">'
+        'Player indisponível. <a href="/assets/tema-rpg.mp3">Abrir MP3</a>.</audio>'
+        '<p>Sem JavaScript, o áudio pode parar ao abrir outra página.</p>'
+        '<p><a href="/">Voltar ao jogo</a> | <a href="/music">Página de música</a></p>'
     )
 
 
@@ -385,8 +402,13 @@ def battle_page(token, session, notice=""):
     message = f'<p class="notice">{escape(text)}</p>' if text else ""
     size = game_rules.board_size(state.board)
     stats = values["stats"]
+    region_description, region_art = REGION_SCENES.get(
+        enemy["region"], ("A região muda a cada etapa da jornada.", "  .  .  .\n---  O  ---")
+    )
     body = (
         f'<h1>Combate - {escape(name)}</h1>'
+        f'<section><h2>{escape(enemy["region"])}</h2>'
+        f'<p>{escape(region_description)}</p><pre>{escape(region_art)}</pre></section>'
         f'<section class="notice"><b>{"CHEFE: " if enemy["is_boss"] else ""}'
         f'{escape(enemy["name"])}</b> Nv. {enemy["level"]} — '
         f'{state.enemy_hp}/{state.enemy_max} HP | Região: {escape(enemy["region"])}<br>'
@@ -398,7 +420,8 @@ def battle_page(token, session, notice=""):
         f'FOR {stats[0]} AGI {stats[1]} VIG {stats[2]} INT {stats[3]} ESP {stats[4]}<br>'
         f'Arma: {escape(weapon_name)} | Dano A: {values["attack"]} | '
         f'Habilidade: {escape(skill["name"])} | Efeitos: {escape(status_text)}</section>'
-        f'<p>Vitórias: {session.victories} | Tabuleiro {size}x{size}</p>'
+        f'<p>Vitórias: {session.victories} | Turno {state.turn} | Tabuleiro {size}x{size}</p>'
+        '<p><a href="/music">MÚSICA</a></p>'
         '<form method="post" action="/">' + hidden(token, session, "inventory")
         + '<button type="submit">INVENTÁRIO</button></form>'
         '<form method="post" action="/">' + hidden(token, session, "skills")

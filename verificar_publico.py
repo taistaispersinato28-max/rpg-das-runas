@@ -44,6 +44,23 @@ def form_for(html, action):
     return next(form for form in parser.forms if form.get("action") == action).copy()
 
 
+def board_from(html):
+    pieces = re.findall(r'name="position" value="(\d+)"[^>]*aria-label="Runa ([ADVM*]),', html)
+    if len(pieces) not in (16, 25, 36):
+        raise ValueError("Tabuleiro da campanha não encontrado.")
+    if [int(pos) for pos, _ in pieces] != list(range(len(pieces))):
+        raise ValueError("Posições do tabuleiro público estão inconsistentes.")
+    return tuple(symbol for _, symbol in pieces)
+
+
+def battle_snapshot(html):
+    state = re.search(r'<section class="notice">(.*?)</section>', html, re.DOTALL)
+    turn = re.search(r"Turno (\d+)", html)
+    if not state or not turn:
+        raise ValueError("Estado da batalha não encontrado na página pública.")
+    return board_from(html), state.group(1), turn.group(1)
+
+
 def check(portal, campaign):
     html = request(portal)
     verificar.verify_index_menu(html, campaign)
@@ -63,12 +80,37 @@ def check(portal, campaign):
         form["change"] = "FOR:1"
         html = request(root, form)
     html = request(root, form_for(html, "start"))
-    pieces = re.findall(r'name="position" value="(\d+)"[^>]*aria-label="Runa ([ADVM*]),', html)
-    if len(pieces) != 16 or [int(pos) for pos, _ in pieces] != list(range(16)):
+    board = board_from(html)
+    if len(board) != 16:
         raise ValueError("Tabuleiro inicial não encontrado.")
-    board = tuple(symbol for _, symbol in pieces)
     if game_rules.match_groups(board) or not game_rules.has_playable_moves(board):
         raise ValueError("Tabuleiro inicial não é jogável.")
+
+    before_invalid = battle_snapshot(html)
+    invalid_move = next(
+        (
+            (position, direction)
+            for position in range(len(board))
+            for direction in game_rules.MOVE_DELTAS
+            if board[position] != game_rules.SPECIAL_RUNE
+            and (neighbor := game_rules.adjacent_position(position, direction)) is not None
+            and board[neighbor] != game_rules.SPECIAL_RUNE
+            and not game_rules.attempt_move(board, position, direction)[1]
+        ),
+        None,
+    )
+    if invalid_move is None:
+        raise ValueError("Não foi encontrada troca inválida para testar.")
+    position, direction = invalid_move
+    html = request(root, {**form_for(html, "select"), "position": str(position)})
+    move = form_for(html, "move")
+    move["direction"] = direction
+    html = request(root, move)
+    if "Combinação inválida. Nenhuma peça foi movida." not in html:
+        raise ValueError("A troca inválida pública não foi rejeitada.")
+    if battle_snapshot(html) != before_invalid:
+        raise ValueError("A troca inválida pública alterou o tabuleiro ou o combate.")
+
     left, right, _, _ = game_rules.matching_moves(board)[0]
     html = request(root, {**form_for(html, "select"), "position": str(left)})
     move = form_for(html, "move")
@@ -91,7 +133,7 @@ def main():
     for attempt in range(6):
         try:
             check(sys.argv[1], sys.argv[2])
-            print("Portal, tutorial, /health, ficha e jogada pública: OK")
+            print("Portal, tutorial, /health, ficha, troca inválida sem penalidade e jogada válida: OK")
             return
         except (URLError, TimeoutError, ValueError, StopIteration) as error:
             if attempt == 5:

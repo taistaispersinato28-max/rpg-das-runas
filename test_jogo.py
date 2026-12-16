@@ -553,7 +553,11 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn("<script", html)
         status, _, settings = self.get("/settings")
         self.assertEqual(status, 200)
-        self.assertIn(b"n\xc3\xa3o h\xc3\xa1 op\xc3\xa7\xc3\xb5es", settings.lower())
+        self.assertIn(b'<audio controls loop preload="none"', settings)
+        self.assertIn(b'/assets/tema-rpg.mp3', settings)
+        self.assertIn(b'/assets/tema-rpg.wav', settings)
+        self.assertIn(b'href="/">Voltar ao jogo', settings)
+        self.assertNotIn(b"autoplay", settings)
         status, _, music = self.get("/music")
         self.assertEqual(status, 200)
         self.assertIn(b'controls loop preload="none"', music)
@@ -829,6 +833,19 @@ class ServerTests(unittest.TestCase):
                 self.assertIn(f"Tabuleiro {size}x{size}", html)
                 self.assertIn('name="wildcard_choice" required', html)
                 self.assertEqual(html.count("<tr>"), size)
+
+    def test_battle_displays_ascii_scene_for_every_region(self):
+        session = servidor.new_session(0, (6, 0, 0, 0, 0))
+        for index, region in enumerate(game_data.REGIONS):
+            with self.subTest(region=region):
+                session.enemy_index = index
+                session.victories = index * 5
+                html = servidor.battle_page("test-token", session)
+                self.assertIn(f"<h2>{region}</h2>", html)
+                self.assertIn(f"<p>{servidor.REGION_SCENES[region][0]}</p>", html)
+                self.assertIn(f"<pre>{servidor.REGION_SCENES[region][1]}</pre>", html)
+                self.assertIn("Turno 0", html)
+                self.assertNotIn("<script", html)
 
     def test_boss_can_be_selected_as_a_distinct_campaign_encounter(self):
         session = servidor.new_session(0, (6, 0, 0, 0, 0))

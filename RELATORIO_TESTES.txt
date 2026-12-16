@@ -25,7 +25,8 @@ CONTEÚDO
 - Estados de combate separados por turno e ação explícita de Golpe de Mana.
 - Seleção de casas por rádio HTML nativo, com foco visível e sem `<details>` ou JavaScript.
 - Compasso ASCII fixo em quatro posições; direções fora do tabuleiro aparecem desativadas e sem link.
-- Player de áudio nativo com `loop`, sem autoplay.
+- Player de áudio nativo com `loop`, sem autoplay, disponível também em Configurações.
+- Cenas ASCII e descrições curtas para as dez regiões da campanha dinâmica.
 
 TESTES
 - Todas as distribuições legais foram simuladas.
@@ -37,7 +38,7 @@ TESTES
 - Cada batalha mostra somente um tabuleiro por página.
 - Links de seleção/direção são testados contra posição, vizinhança e resultado do Match-3 em todos os 30.660 turnos.
 - Verificados 61.320 links vencedores e 1.410.360 links de movimentos inválidos.
-- Auditoria de 1.767.363 links/recursos locais no HTML gerado.
+- Auditoria de 1.767.364 links/recursos locais no HTML gerado.
 - A função `attempt_move()` mantém o tabuleiro original e devolve grupos vazios para toda troca inválida.
 - Cada movimento inválido aponta à mensagem `#result-invalid` no mesmo turno; não há links genéricos para outras etapas nem arquivos antigos de erro.
 - As duas direções de uma mesma troca física retornam o mesmo tabuleiro e os mesmos grupos.
@@ -63,8 +64,10 @@ TESTES
 - .nojekyll e manifest.json estão presentes.
 
 SERVIDOR DINÂMICO (RENDER INDICA LIVE; VALIDAÇÃO EXTERNA PENDENTE)
-- 37 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+- 38 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
+- Testes conferem player de música em Configurações e cena ASCII para cada região,
+  sem autoplay ou JavaScript no navegador.
 - O teste de equipamento confirma que trocar para/da arma com bônus de HP recalcula
   o HP máximo e o HP atual sem ultrapassar o novo limite.
 - Um teste HTTP integrado percorre criação de classe, movimento inválido, carga e
@@ -75,8 +78,9 @@ SERVIDOR DINÂMICO (RENDER INDICA LIVE; VALIDAÇÃO EXTERNA PENDENTE)
   usa a porta do ambiente e expõe /health.
 - Smoke test local via Waitress: /health e menu responderam HTTP 200; cabeçalhos
   de segurança foram enviados; formulários HTML funcionaram sem JavaScript.
-- A verificação pública do workflow testa também o link do portal, /health,
-  criação de ficha e uma jogada; o resultado precisa ser consultado no Actions.
+- A verificação pública do workflow testa o link do portal, /health, criação de
+  ficha, troca inválida sem alteração de HP/tabuleiro/turno e uma jogada válida;
+  o resultado precisa ser consultado no Actions após a publicação.
 - Navegador em 240x320: o menu e o combate mantiveram 240 px de largura; uma
   troca inválida não alterou HP/tabuleiro e uma troca válida resolveu o combate.
 - O servidor local usa Python e formulários HTML, sem JavaScript no navegador.
@@ -94,7 +98,7 @@ SERVIDOR DINÂMICO (RENDER INDICA LIVE; VALIDAÇÃO EXTERNA PENDENTE)
   falhou. O estado Live do painel não substitui o teste HTTP externo.
 - O workflow do Pages usa a URL Render confirmada como padrão e aceita a variável
   GAME_URL para substituir o endereço no futuro.
-- O workflow do Pages exige uma ação/aprovação no GitHub Actions nesta sessão.
+- O workflow do Pages pode exigir acionamento manual no GitHub Actions nesta sessão.
 - Não houve validação em Android, B40/clone, serviço de hospedagem Python ou URL
   pública para esta versão.
 
