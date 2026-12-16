@@ -695,7 +695,14 @@ def apply_action(session, form):
             raise ValueError("Arma não encontrada no inventário.")
         if item["class_index"] != session.class_index:
             raise ValueError("Esta arma não é compatível com sua classe.")
+        old_hp_max = session.battle.hp_max
         session.weapon_id = item_id
+        values = current_values(session)
+        hp_delta = values["hp_max"] - old_hp_max
+        session.battle = replace(
+            session.battle, hp_max=values["hp_max"],
+            hp=min(values["hp_max"], max(0, session.battle.hp + hp_delta)),
+        )
         session.message = f'{item["name"]} equipada. O dano foi recalculado.'
     elif action == "equip_relic":
         item_id = form.get("item", "")

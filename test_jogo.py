@@ -484,10 +484,18 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b'controls loop preload="none"', music)
         self.assertNotIn(b"autoplay", music)
-        status, content_type, audio = self.get("/assets/tema-rpg.mp3")
-        self.assertEqual(status, 200)
-        self.assertEqual(content_type, "audio/mpeg")
-        self.assertGreater(len(audio), 1000)
+        media = (
+            ("/assets/tema-rpg.mp3", "audio/mpeg", b"ID3"),
+            ("/assets/tema-rpg.wav", "audio/wav", b"RIFF"),
+            ("/assets/acampamento.gif", "image/gif", b"GIF89"),
+            ("/assets/acampamento.png", "image/png", b"\x89PNG"),
+        )
+        for path, expected_type, signature in media:
+            with self.subTest(path=path):
+                status, content_type, content = self.get(path)
+                self.assertEqual(status, 200)
+                self.assertEqual(content_type, expected_type)
+                self.assertTrue(content.startswith(signature))
 
     def test_health_endpoint(self):
         self.conn.request("GET", "/health")
@@ -613,6 +621,33 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(
             len({tuple(item["effect"].items()) for item in servidor.RELICS.values()}), 50
         )
+
+    def test_equipping_health_weapon_updates_current_and_max_hp(self):
+        session = servidor.new_session(0, (6, 0, 0, 0, 0))
+        token = "hp-weapon-test"
+        servidor.SESSIONS[token] = session
+        base_hp_max = session.battle.hp_max
+        session.battle = rules.replace(session.battle, hp=base_hp_max - 5)
+        health_weapon = "weapon:0:3"
+        session.inventory_weapons.append(health_weapon)
+
+        status, _ = self.post({
+            "action": "equip_weapon", "item": health_weapon,
+            "token": token, "revision": session.revision,
+        })
+
+        self.assertEqual(status, 200)
+        self.assertEqual(session.battle.hp_max, base_hp_max + 2)
+        self.assertEqual(session.battle.hp, base_hp_max - 3)
+
+        status, _ = self.post({
+            "action": "equip_weapon", "item": "weapon:0:0",
+            "token": token, "revision": session.revision,
+        })
+
+        self.assertEqual(status, 200)
+        self.assertEqual(session.battle.hp_max, base_hp_max)
+        self.assertEqual(session.battle.hp, base_hp_max - 5)
 
     def test_all_class_skill_effects_spend_mana_and_change_combat(self):
         values = rules.calculate_stats(game_data.CLASSES[0][3], (6, 0, 0, 0, 0))
