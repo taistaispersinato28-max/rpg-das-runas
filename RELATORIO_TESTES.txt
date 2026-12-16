@@ -1,0 +1,38 @@
+RELATÓRIO DE TESTES — RPG DAS RUNAS
+Data da geração: 16/12/2026
+
+RESULTADO GERAL: APROVADO
+
+CONTEÚDO
+- 50 classes.
+- 5.110 páginas de batalha com todas as distribuições iniciais legais.
+- 150 criaturas.
+- 50 chefes.
+- 50 relíquias.
+- 15 habilidades por classe.
+- 20 equipamentos por classe.
+- Mercador demonstrativo para as 50 classes.
+- Arquivos de áudio MP3 e WAV.
+- GIF e PNG locais do acampamento.
+- Páginas individuais de confirmação das 50 classes.
+- Bonecos ASCII distintos por tipo de classe e inimigo.
+- Interface responsiva para telas pequenas.
+
+TESTES
+- Todas as distribuições legais foram simuladas.
+- Em todas as distribuições o tutorial chega a 100% de mana.
+- Golpe de Mana derrota o inimigo em todas as distribuições.
+- HP, escudo e mana permanecem nos limites definidos.
+- Cada tabuleiro do tutorial foi conferido quanto à ausência de trio inicial.
+- Cada tabuleiro do tutorial possui exatamente uma troca vencedora.
+- Todas as páginas foram analisadas contra JavaScript, handlers onclick/onload,
+  iframe e URLs javascript:.
+- Todos os links internos e fragmentos foram auditados.
+- A presença e os cabeçalhos das mídias locais foram conferidos.
+- .nojekyll e manifest.json estão presentes.
+
+LIMITES
+- A batalha é uma sequência pré-calculada.
+- Não há save, sorteio real, persistência de inventário ou campanha infinita.
+- As habilidades além de Golpe de Mana permanecem catalogadas.
+- Cascatas, runas especiais e tabuleiros maiores permanecem planejados.

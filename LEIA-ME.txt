@@ -1,0 +1,12 @@
+RPG DAS RUNAS
+
+PUBLICAÇÃO:
+1. Envie todos os arquivos para a raiz do repositório.
+2. Use a branch main.
+3. Configure GitHub Pages em Settings > Pages com a fonte GitHub Actions.
+
+TESTE LOCAL:
+python gerar.py
+python verificar.py
+
+O site final fica em _site/. O jogo publicado não usa JavaScript.
