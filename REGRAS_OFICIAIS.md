@@ -39,6 +39,14 @@ Os seis estados pré-calculados usam as runas A, D, V, M, M e M, apresentados um
 
 A runa especial * está planejada, mas não aparece nos tabuleiros ativos desta edição.
 
+### Experimento local separado
+
+O servidor experimental opcional inicia uma batalha com tabuleiro gerado sem trios prontos e com ao menos três trocas possíveis. Após uma troca válida, resolve todas as combinações, faz as peças caírem, repõe os espaços e resolve cascatas antes de uma resposta inimiga. Em cada cascata, cada runa aplica seu efeito básico multiplicado pela quantidade de casas combinadas e dividido por três, com divisão inteira; uma casa compartilhada por linhas cruzadas é contada uma vez para aquela runa. O escudo é consumido ou descartado após a próxima resposta. Se não restar nenhuma troca válida, um novo tabuleiro é gerado.
+
+Após uma vitória, o experimento concede XP e moedas, dois pontos por nível e permite iniciar outra batalha com o estado mantido. Três criaturas participam; após cada três vitórias o HP e as recompensas sobem, e o ataque aumenta a cada nove vitórias. A região mostrada muda a cada cinco vitórias, sem ainda alterar as regras do encontro. Cada transição oferece 30% de chance de uma visita de mercador, impedindo visitas em batalhas consecutivas. O mercador vende duas armas aleatórias do catálogo de 150 armas (três níveis para cada arma inicial de classe) e uma relíquia aleatória das 50 disponíveis. Armas de outras classes podem ser compradas e guardadas, mas não equipadas. O custo é descontado imediatamente e itens duplicados não podem ser comprados.
+
+As 50 relíquias recebem efeitos simples definidos pelos dados do projeto: ataque, HP máximo, escudo, cura, carga, redução de dano, moedas de vitória ou dano especial. Equipar uma relíquia altera os cálculos da batalha; somente uma fica equipada por vez. Ainda não há 20 equipamentos independentes por classe, armaduras, habilidades próprias por classe ou chefes ativos. A habilidade é o Golpe de Mana genérico e o coringa não está ativo. Esta versão é um teste local e não altera o tutorial estático publicado.
+
 ## Música
 
 A página `musica.html` oferece um player HTML nativo com controles e repetição (`loop`). A reprodução começa somente por ação do jogador e termina ao navegar para outra página; HTML estático não mantém áudio entre documentos.

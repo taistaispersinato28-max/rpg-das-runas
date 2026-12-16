@@ -18,6 +18,23 @@ python verificar.py
 
 O conteúdo publicado não usa JavaScript, cookies, armazenamento local ou recursos externos.
 
+## Experimento local: batalha com estado
+
+Uma versão experimental separada usa Python no computador e apenas formulários HTML no navegador:
+
+```bash
+python -m unittest -v test_jogo
+python servidor.py
+```
+
+Abra `http://127.0.0.1:8000/` no mesmo computador. É possível escolher qualquer classe, distribuir seus pontos e enfrentar três inimigos com HP e ataque diferentes. Após vencer, o jogador recebe XP e moedas, pode gastar pontos de atributo ganhos por nível e escolher a próxima batalha sem perder o estado. A cada transição há 30% de chance de aparecer um mercador, nunca em duas visitas consecutivas. Ele oferece duas armas e uma relíquia aleatórias; a compra desconta o saldo, verifica duplicatas e mantém o item no inventário. Há três níveis de arma inicial por classe (150 itens no total); armas de outra classe podem ser guardadas, mas não equipadas. As 50 relíquias têm efeitos numéricos funcionais. Dano, HP, escudo, cura, carga, defesa, Golpe de Mana e moedas de vitória consideram os efeitos equipados. Os encontros escalam em HP, ataque e recompensa após cada grupo de três vitórias; a região exibida avança a cada cinco. O tabuleiro oferece pelo menos três trocas iniciais, com pelo menos dois tipos de runa combináveis; jogadas válidas removem runas, aplicam gravidade, reposição e cascatas antes de um único contra-ataque. O escudo dura apenas até a próxima resposta inimiga; sequências com quatro ou mais runas ampliam o efeito proporcionalmente, e cruzamentos não contam a mesma casa duas vezes. Se faltar uma jogada, um novo tabuleiro é gerado.
+
+A partida existe apenas na memória do processo, expira após 30 minutos de inatividade e desaparece quando o servidor para. Fechar o navegador não encerra imediatamente a sessão. A revisão de cada formulário impede que uma página antiga repita uma ação já processada. O servidor usa `127.0.0.1` por padrão (o endereço e a porta podem ser configurados por `HOST` e `PORT`), mas não tem persistência nem configuração de produção e **não está pronto para hospedagem pública**.
+
+Esse experimento não substitui nem altera o tutorial estático do GitHub Pages. Para disponibilizar uma versão dinâmica aos jogadores será necessário um serviço Python próprio, com revisão de segurança, sessões temporárias e configuração de hospedagem; o GitHub Pages não executa Python. Não há servidor dinâmico publicado nem alteração no endereço existente.
+
+**Ainda não implementados no experimento:** os demais 147 inimigos e os chefes, 20 equipamentos por classe (há somente três níveis da arma inicial), armaduras, habilidades próprias por classe, coringa, tabuleiros 5x5/6x6, encontros temáticos por região e áudio integrado. Os nomes de região são apenas progressão visual, não mapas com regras próprias. A compatibilidade com Android e com o B40/clone real ainda não foi testada.
+
 ## Conteúdo
 
 - 50 classes;

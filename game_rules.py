@@ -4,6 +4,7 @@ from __future__ import annotations
 from itertools import product
 import random
 from functools import lru_cache
+from dataclasses import dataclass, replace
 
 SYMBOLS = ("A", "D", "V", "M")
 SPECIAL_RUNE = "*"
@@ -114,6 +115,46 @@ def attempt_move(board, position: int, direction: str):
     return tuple(swapped), groups
 
 
+def make_playable_board(rng):
+    """Create a fresh 4x4 board for the future stateful game."""
+    for _ in range(100_000):
+        board = tuple(rng.choice(SYMBOLS) for _ in range(16))
+        if set(board) != set(SYMBOLS) or match_groups(board):
+            continue
+        moves = matching_moves(board)
+        if len(moves) >= 3 and len({group[0] for move in moves for group in move[3]}) >= 2:
+            return board
+    raise RuntimeError("Não foi possível gerar um tabuleiro jogável.")
+
+
+def resolve_board_move(board, position: int, direction: str, rng):
+    """Resolve one swap and its cascades without mutating the input board."""
+    if len(board) != 16 or any(symbol not in SYMBOLS for symbol in board):
+        raise ValueError("O tabuleiro deve conter 16 runas básicas.")
+    if match_groups(board):
+        raise ValueError("O tabuleiro não pode ter combinações antes da troca.")
+    swapped, groups = attempt_move(board, position, direction)
+    if not groups:
+        return tuple(board), ()
+    current = list(swapped)
+    cascades = []
+    for _ in range(1000):
+        if not groups:
+            return tuple(current), tuple(cascades)
+        removed = sorted({position for _, positions in groups for position in positions})
+        cascades.append(tuple((symbol, tuple(positions)) for symbol, positions in groups))
+        for col in range(4):
+            remaining = [
+                current[row * 4 + col] for row in range(4)
+                if row * 4 + col not in removed
+            ]
+            refill = [rng.choice(SYMBOLS) for _ in range(4 - len(remaining))]
+            for row, symbol in enumerate(refill + remaining):
+                current[row * 4 + col] = symbol
+        groups = match_groups(current)
+    raise RuntimeError("Limite de cascatas excedido; a jogada não foi aplicada.")
+
+
 @lru_cache(maxsize=2048)
 def make_board(target_rune: str, seed: int):
     """Gera tabuleiro 4x4 sem trios prévios e com exatamente uma troca vencedora."""
@@ -132,16 +173,20 @@ def make_board(target_rune: str, seed: int):
     raise RuntimeError(f"Não foi possível gerar tabuleiro único para a runa {target_rune}.")
 
 
-def calculate_stats(base_stats, distribution):
+def calculate_stats(base_stats, distribution, weapon_power_override=None, relic_effect=None):
     total = [base_stats[i] + distribution[i] for i in range(5)]
     force, agility, vitality, intelligence, spirit = total
-    hp_max = 12 + 2 * vitality
-    weapon_power = 1 + base_stats[0] // 4
-    attack = 2 + force // 4 + weapon_power
-    shield_power = 2 + vitality // 3
-    healing = 2 + spirit // 3
-    mana_per_match = 34
-    special_damage = attack + 1 + intelligence // 5
+    effects = relic_effect or {}
+    hp_max = 12 + 2 * vitality + effects.get("hp", 0)
+    weapon_power = (
+        1 + base_stats[0] // 4
+        if weapon_power_override is None else weapon_power_override
+    )
+    attack = 2 + force // 4 + weapon_power + effects.get("attack", 0)
+    shield_power = 2 + vitality // 3 + effects.get("shield", 0)
+    healing = 2 + spirit // 3 + effects.get("healing", 0)
+    mana_per_match = 34 + effects.get("mana", 0)
+    special_damage = attack + 1 + intelligence // 5 + effects.get("special", 0)
     return {
         "stats": total,
         "hp_max": hp_max,
@@ -151,7 +196,66 @@ def calculate_stats(base_stats, distribution):
         "healing": healing,
         "mana_per_match": mana_per_match,
         "special_damage": special_damage,
+        "damage_reduction": effects.get("defense", 0),
+        "coin_bonus": effects.get("coins", 0),
     }
+
+
+@dataclass(frozen=True)
+class BattleState:
+    board: tuple[str, ...]
+    hp: int
+    hp_max: int
+    enemy_hp: int
+    enemy_max: int
+    shield: int
+    mana: int
+    turn: int = 0
+
+
+def play_battle_move(state: BattleState, position: int, direction: str, values, enemy_attack: int, rng):
+    """Apply one move and at most one enemy attack; invalid moves return the same state."""
+    if state.hp <= 0 or state.enemy_hp <= 0:
+        raise ValueError("A batalha já terminou.")
+    board, cascades = resolve_board_move(state.board, position, direction, rng)
+    if not cascades:
+        return state, ()
+    hp, enemy_hp, shield, mana = state.hp, state.enemy_hp, state.shield, state.mana
+    for groups in cascades:
+        cells = {rune: set() for rune in SYMBOLS}
+        for rune, positions in groups:
+            cells[rune].update(positions)
+        # A T/L overlap counts once; four or five cells scale the base effect.
+        for rune, positions in cells.items():
+            count = len(positions)
+            if count < 3:
+                continue
+            if rune == "A":
+                enemy_hp = max(0, enemy_hp - values["attack"] * count // 3)
+            elif rune == "D":
+                shield += values["shield_power"] * count // 3
+            elif rune == "V":
+                hp = min(state.hp_max, hp + values["healing"] * count // 3)
+            else:
+                mana = min(100, mana + values["mana_per_match"] * count // 3)
+    if enemy_hp > 0:
+        incoming = max(1, enemy_attack - values["stats"][1] // 7)
+        hp = max(0, hp - max(0, incoming - shield - values.get("damage_reduction", 0)))
+    # Shield applies to this response only, including any unused portion.
+    shield = 0
+    if hp > 0 and enemy_hp > 0 and not matching_moves(board):
+        board = make_playable_board(rng)
+    return replace(
+        state, board=board, hp=hp, enemy_hp=enemy_hp, shield=shield, mana=mana,
+        turn=state.turn + 1,
+    ), cascades
+
+
+def use_mana_skill(state: BattleState, values):
+    """Use the temporary generic skill without consuming a board turn."""
+    if state.hp <= 0 or state.enemy_hp <= 0 or state.mana < 100:
+        raise ValueError("Habilidade indisponível.")
+    return replace(state, mana=0, enemy_hp=max(0, state.enemy_hp - values["special_damage"]))
 
 
 def simulate_tutorial(base_stats, distribution, class_index):

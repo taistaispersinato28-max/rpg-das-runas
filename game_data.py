@@ -351,6 +351,18 @@ RELICS = ['Anel da Brasa',
  'Estrela de Vidro',
  'Medalhão do Primeiro Sol']
 
+RELIC_EFFECTS = [
+    {"attack": 1 + index // 24} if index % 8 == 0 else
+    {"hp": 2 + index // 8} if index % 8 == 1 else
+    {"shield": 1 + index // 24} if index % 8 == 2 else
+    {"healing": 1 + index // 24} if index % 8 == 3 else
+    {"mana": 2 + index // 8} if index % 8 == 4 else
+    {"defense": 1 + index // 24} if index % 8 == 5 else
+    {"coins": 2 + index // 8} if index % 8 == 6 else
+    {"special": 1 + index // 24}
+    for index in range(len(RELICS))
+]
+
 CREATURES = ['Rato de Cinzas',
  'Lodo Verde',
  'Morcego do Poço',
@@ -564,3 +576,9 @@ REGIONS = ['Bosque Antigo',
  'Desfiladeiro Rubro',
  'Planície das Estrelas']
 
+# Fichas parciais do experimento dinâmico; o restante do catálogo não é jogável.
+DYNAMIC_ENCOUNTERS = (
+    {"name": "Rato de Cinzas", "hp": 15, "attack": 2, "xp": 10, "coins": 4},
+    {"name": "Lodo Verde", "hp": 19, "attack": 2, "xp": 12, "coins": 5},
+    {"name": "Morcego do Poço", "hp": 13, "attack": 3, "xp": 12, "coins": 5},
+)
