@@ -51,7 +51,7 @@ TESTES
 - Desenhos, marcadores de classe e controles foram verificados sem pictogramas Unicode.
 - Teste de navegador: mana chegou a 100%, Golpe de Mana foi acionado e a vitória/recompensa apareceu somente depois.
 - Player de música: controles, `loop`, `preload="none"` e ausência de autoplay conferidos; a faixa de 14 segundos reiniciou durante a reprodução local.
-- MP3 e WAV locais responderam HTTP 200; o MP3 foi servido como `audio/mpeg` pela prévia local.
+- MP3, WAV, GIF e PNG responderam HTTP 200 na aplicação local com os MIME types esperados.
 - O acesso ao domínio público falhou por DNS neste ambiente; o MIME do GitHub Pages não pôde ser confirmado nesta execução.
 - Favicon local adicionado após detectar e corrigir uma solicitação 404 no navegador.
 - Seleção exclusiva por rádio e console limpo verificados no navegador.
@@ -63,8 +63,10 @@ TESTES
 - .nojekyll e manifest.json estão presentes.
 
 PROTÓTIPO DINÂMICO (AINDA NÃO PUBLICADO)
-- 32 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+- 33 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
+- O teste de equipamento confirma que trocar para/da arma com bônus de HP recalcula
+  o HP máximo e o HP atual sem ultrapassar o novo limite.
 - Um teste HTTP integrado percorre criação de classe, movimento inválido, carga e
   uso de habilidade, vitória, níveis, mercador, compra, equipamento e novo inimigo.
   Ele usa fixtures determinísticas para o tabuleiro e as ofertas; não substitui
