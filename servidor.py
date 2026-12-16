@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
+from pathlib import Path
 import random
 import secrets
 import threading
@@ -20,6 +21,13 @@ MAX_BODY = 4096
 SESSIONS = {}
 STATE_LOCK = threading.RLock()
 RNG = random.SystemRandom()
+ROOT = Path(__file__).resolve().parent
+MEDIA_TYPES = {
+    "/assets/tema-rpg.mp3": ("assets/tema-rpg.mp3", "audio/mpeg"),
+    "/assets/tema-rpg.wav": ("assets/tema-rpg.wav", "audio/wav"),
+    "/assets/acampamento.gif": ("assets/acampamento.gif", "image/gif"),
+    "/assets/acampamento.png": ("assets/acampamento.png", "image/png"),
+}
 
 
 @dataclass
@@ -41,27 +49,49 @@ class Session:
     inventory_relics: list[str] | None = None
     weapon_id: str = ""
     relic_id: str = ""
+    skill_id: str = ""
     screen: str = "battle"
     return_screen: str = "battle"
     shop_offers: tuple[str, ...] = ()
     last_was_merchant: bool = False
 
 
-WEAPON_TIERS = (
-    ("", 0, 0),
-    ("Reforçada", 1, 45),
-    ("Rúnica", 2, 90),
+WEAPON_DESIGNS = (
+    ("", 0, 0, "", 0, "Equipamento inicial da classe."),
+    ("Reforçada", 1, 45, "special", 1, "Fortalece a habilidade equipada."),
+    ("Rúnica", 2, 90, "special", 2, "Fortalece a habilidade equipada."),
+    ("da Colheita", 2, 110, "hp", 2, "Aumenta o HP máximo."),
+    ("do Desfiladeiro", 2, 125, "shield", 1, "Fortalece o escudo D."),
+    ("das Raízes", 2, 140, "healing", 1, "Fortalece a cura V."),
+    ("da Vigília", 3, 160, "defense", 1, "Reduz o próximo dano recebido."),
+    ("do Eco", 3, 175, "mana", 2, "Acelera a carga M."),
+    ("da Aurora", 3, 190, "coins", 2, "Aumenta moedas por vitória."),
+    ("da Tempestade", 3, 210, "attack", 2, "Aumenta o dano das combinações A."),
+    ("do Guardião", 4, 230, "hp", 4, "Aumenta o HP máximo."),
+    ("do Vento", 4, 250, "shield", 2, "Fortalece o escudo D."),
+    ("da Lua", 4, 270, "healing", 2, "Fortalece a cura V."),
+    ("da Forja", 4, 290, "special", 3, "Fortalece a habilidade equipada."),
+    ("do Bosque", 5, 315, "defense", 2, "Reduz o próximo dano recebido."),
+    ("da Maré", 5, 340, "mana", 4, "Acelera a carga M."),
+    ("das Ruínas", 5, 365, "coins", 4, "Aumenta moedas por vitória."),
+    ("da Chama", 5, 390, "attack", 3, "Aumenta o dano das combinações A."),
+    ("do Eclipse", 6, 420, "special", 4, "Fortalece a habilidade equipada."),
+    ("do Primeiro Sol", 6, 450, "hp", 6, "Aumenta o HP máximo."),
 )
 WEAPONS = {
-    f"weapon:{index}:{tier}": {
-        "id": f"weapon:{index}:{tier}",
-        "name": " ".join(part for part in (item[2], title) if part),
-        "class_index": index,
-        "power": 1 + item[3][0] // 4 + power_bonus,
-        "price": 20 + (1 + item[3][0] // 4 + power_bonus) * 8 + tier_price,
+    f"weapon:{class_index}:{tier}": {
+        "id": f"weapon:{class_index}:{tier}",
+        "name": " ".join(part for part in (item[2], design[0]) if part)
+        + (f' — {item[0]}' if tier else ""),
+        "description": f'{item[0]}: {design[0] or "base"} — {design[5]}',
+        "effect": {design[3]: design[4]} if design[3] else {},
+        "tier": tier,
+        "class_index": class_index,
+        "power": 1 + item[3][0] // 4 + design[1],
+        "price": 20 + (1 + item[3][0] // 4 + design[1]) * 8 + design[2],
     }
-    for index, item in enumerate(game_data.CLASSES)
-    for tier, (title, power_bonus, tier_price) in enumerate(WEAPON_TIERS)
+    for class_index, item in enumerate(game_data.CLASSES)
+    for tier, design in enumerate(WEAPON_DESIGNS)
 }
 RELICS = {
     f"relic:{index}": {
@@ -72,21 +102,52 @@ RELICS = {
     }
     for index, name in enumerate(game_data.RELICS)
 }
+SKILLS = {skill["id"]: skill for skill in game_data.SKILLS}
+SKILL_EFFECT_TEXT = dict(game_data.SKILL_EFFECTS)
+STATUS_LABELS = {
+    "attack": "ataque fortalecido",
+    "enemy_attack": "ataque inimigo reduzido",
+    "stun": "inimigo atordoado",
+    "damage_reduction": "barreira",
+    "regeneration": "regeneração",
+    "enemy_defense": "defesa inimiga reduzida",
+    "dodge": "esquiva pronta",
+    "coin_bonus": "bônus de moedas",
+}
 
 
 def current_values(session):
     base = game_data.CLASSES[session.class_index][3]
-    relic = RELICS.get(session.relic_id, {}).get("effect")
     weapon = WEAPONS.get(session.weapon_id)
+    effects = {}
+    for item in (weapon, RELICS.get(session.relic_id)):
+        if item:
+            for key, amount in item.get("effect", {}).items():
+                effects[key] = effects.get(key, 0) + amount
     return game_rules.calculate_stats(
         base, session.distribution,
         weapon_power_override=weapon["power"] if weapon else None,
-        relic_effect=relic,
+        relic_effect=effects,
     )
+
+
+def available_skills(session):
+    return [
+        skill for skill in game_data.SKILLS
+        if skill["class_index"] == session.class_index and skill["level"] <= session.level
+    ]
+
+
+def current_skill(session):
+    return SKILLS.get(session.skill_id) or available_skills(session)[0]
 
 
 def xp_for_next_level(level):
     return 5 * level * (level + 3)
+
+
+def board_size_for_victories(victories):
+    return 6 if victories >= 35 else 5 if victories >= 15 else 4
 
 
 def encounter_stats(session):
@@ -94,8 +155,14 @@ def encounter_stats(session):
     tier = session.victories // 3
     return {
         "name": enemy["name"],
+        "is_boss": enemy["is_boss"],
+        "level": enemy["level"] + tier,
         "hp": enemy["hp"] + tier * 3,
         "attack": enemy["attack"] + tier // 3,
+        "defense": enemy["defense"],
+        "ability": enemy["ability"],
+        "ability_name": enemy["ability_name"],
+        "ability_description": enemy["ability_description"],
         "xp": enemy["xp"] + tier * 2,
         "coins": enemy["coins"] + tier,
         "region": game_data.REGIONS[(session.victories // 5) % len(game_data.REGIONS)],
@@ -105,12 +172,14 @@ def encounter_stats(session):
 def reward_victory(session):
     enemy = encounter_stats(session)
     session.xp += enemy["xp"]
-    session.coins += enemy["coins"] + current_values(session)["coin_bonus"]
+    skill_bonus = game_rules.status_values(session.battle).get("coin_bonus", (0, 0))[0]
+    coin_reward = enemy["coins"] + current_values(session)["coin_bonus"] + skill_bonus
+    session.coins += coin_reward
     session.victories += 1
     while session.xp >= xp_for_next_level(session.level):
         session.level += 1
         session.attribute_points += 2
-    return f'Recompensa: {enemy["xp"]} XP e {enemy["coins"]} moedas.'
+    return f'Recompensa: {enemy["xp"]} XP e {coin_reward} moedas.'
 
 
 def new_session(class_index, distribution):
@@ -123,12 +192,13 @@ def new_session(class_index, distribution):
     values = game_rules.calculate_stats(base, distribution)
     enemy_hp = game_data.DYNAMIC_ENCOUNTERS[0]["hp"]
     battle = game_rules.BattleState(
-        board=game_rules.make_playable_board(RNG), hp=values["hp_max"],
+        board=game_rules.make_playable_board(RNG, with_wildcard=True), hp=values["hp_max"],
         hp_max=values["hp_max"], enemy_hp=enemy_hp, enemy_max=enemy_hp,
         shield=0, mana=0,
     )
     session = Session(class_index, tuple(distribution), battle, None, 0, time.monotonic())
     session.weapon_id = f"weapon:{class_index}:0"
+    session.skill_id = f"skill:{class_index}:0"
     session.inventory_weapons = [session.weapon_id]
     session.inventory_relics = []
     return session
@@ -143,7 +213,9 @@ def page(body):
             'background:#0d1420;color:#efe7c8}a{color:#84d8cb}button,input,select{font:inherit}'
             'button{min-width:40px;min-height:36px}table{width:100%;table-layout:fixed;'
             'border-collapse:collapse;text-align:center}td{border:1px solid #697386}'
-            'pre{font:12px monospace} .selected{outline:2px solid #fff3a6}'
+            '.board td{padding:1px}.board td button{width:100%;min-width:0;min-height:32px;padding:2px}'
+            'pre{font:12px monospace;white-space:pre-wrap;overflow-wrap:anywhere}'
+            '.selected{outline:2px solid #fff3a6}'
             '.pad{text-align:center}.pad button,.pad span{display:inline-block;width:40px;'
             'min-height:36px}.notice{border:1px solid;padding:5px}</style></head>'
             f'<body>{body}</body></html>')
@@ -156,12 +228,48 @@ def start_page(message=""):
     )
     notice = f'<p class="notice">{escape(message)}</p>' if message else ""
     return page(
-        '<h1>RPG das Runas</h1><p>Experimento local; a campanha completa ainda não está pronta.</p>'
+        '<h1>Nova jornada</h1><p>Experimento de campanha em desenvolvimento.</p>'
         f'{notice}<form method="post" action="/">'
         '<input type="hidden" name="action" value="choose">'
         f'<label>Classe: <select name="class">{options}</select></label>'
         '<p><button type="submit">CONTINUAR</button></p></form>'
+        '<p><a href="/">Menu principal</a></p>'
         '<p>Ao abandonar a sessão ela expira após 30 minutos. Não há salvamento permanente.</p>'
+    )
+
+
+def menu_page():
+    return page(
+        '<h1>RPG DAS RUNAS</h1>'
+        '<pre>       O\n'
+        '      /|\\\n'
+        '      / \\  JORNADA</pre>'
+        '<p><a class="menu" href="/new-game">JOGAR</a></p>'
+        '<p><a class="menu" href="/settings">CONFIGURAÇÕES</a></p>'
+        '<p><a class="menu" href="/music">MÚSICA</a></p>'
+        '<p>Match-3 de fantasia. O combate envia formulários HTML ao servidor; '
+        'o navegador não executa JavaScript.</p>'
+    )
+
+
+def settings_page():
+    return page(
+        '<h1>Configurações</h1>'
+        '<p>Nesta versão experimental não há opções que alterem as regras ou a interface.</p>'
+        '<p>O áudio é iniciado manualmente na página de música.</p>'
+        '<p><a href="/">Menu principal</a></p>'
+    )
+
+
+def music_page():
+    return page(
+        '<h1>Música</h1><p>Inicie a trilha pelos controles nativos. Não há reprodução automática.</p>'
+        '<audio controls loop preload="none" style="width:100%">'
+        '<source src="/assets/tema-rpg.mp3" type="audio/mpeg">'
+        '<source src="/assets/tema-rpg.wav" type="audio/wav">'
+        'Player indisponível. <a href="/assets/tema-rpg.mp3">Abrir MP3</a>.</audio>'
+        '<p><a href="/">Menu principal</a></p>'
+        '<p>A reprodução pode parar ao navegar para outra página.</p>'
     )
 
 
@@ -176,10 +284,12 @@ def class_page(class_index):
         f'<input type="number" name="{stat}" value="0" min="0" max="{points}"></label><br>'
         for index, stat in enumerate(stats)
     )
+    starter = SKILLS[f"skill:{class_index}:0"]
     return page(
         f'<h1>Classe selecionada: {escape(name)}</h1>'
         f'<p>{escape(description)}</p>{gerar.ascii_player(class_index, name)}'
-        f'<p>Arma inicial: {escape(weapon)}. Pontos livres: {points}.</p>'
+        f'<p>Arma inicial: {escape(weapon)}. Habilidade: {escape(starter["name"])}.</p>'
+        f'<p>Pontos livres: {points}.</p>'
         '<p>Distribua todos os pontos disponíveis e inicie a batalha.</p>'
         '<form method="post" action="/">'
         '<input type="hidden" name="action" value="start">'
@@ -195,6 +305,41 @@ def hidden(token, session, action):
             f'<input type="hidden" name="action" value="{action}">')
 
 
+def skill_page(token, session, notice=""):
+    equipped = current_skill(session)
+    body = (
+        f'<h1>Habilidades — {escape(game_data.CLASSES[session.class_index][0])}</h1>'
+        f'<p>Nível {session.level}; mana {session.battle.mana}%.</p>'
+    )
+    text = notice or session.message
+    if text:
+        body += f'<p class="notice">{escape(text)}</p>'
+    for skill in (
+        skill for skill in game_data.SKILLS if skill["class_index"] == session.class_index
+    ):
+        body += (
+            f'<h2>{escape(skill["name"])}</h2>'
+            f'<p>Desbloqueio: nível {skill["level"]}. {escape(skill["description"])}</p>'
+        )
+        if skill["level"] > session.level:
+            body += '<p>Ainda bloqueada.</p>'
+        elif skill["id"] == equipped["id"]:
+            body += '<p>Equipada.</p>'
+        else:
+            body += (
+                '<form method="post" action="/">'
+                + hidden(token, session, "equip_skill")
+                + f'<input type="hidden" name="skill" value="{escape(skill["id"])}">'
+                + '<button type="submit">EQUIPAR</button></form>'
+            )
+    body += (
+        '<form method="post" action="/">'
+        + hidden(token, session, "return")
+        + '<button type="submit">VOLTAR</button></form>'
+    )
+    return page(body)
+
+
 def battle_page(token, session, notice=""):
     name, _, weapon, base, _, _ = game_data.CLASSES[session.class_index]
     values = current_values(session)
@@ -202,20 +347,34 @@ def battle_page(token, session, notice=""):
     weapon_name = equipped["name"] if equipped else weapon
     state = session.battle
     enemy = encounter_stats(session)
+    skill = current_skill(session)
+    active_statuses = game_rules.status_values(state)
+    status_text = ", ".join(
+        f'{STATUS_LABELS.get(name, name)}: {amount} ({turns} turno(s))'
+        for name, (amount, turns) in active_statuses.items()
+    ) or "nenhum"
     text = notice or session.message
     message = f'<p class="notice">{escape(text)}</p>' if text else ""
+    size = game_rules.board_size(state.board)
+    stats = values["stats"]
     body = (
         f'<h1>Combate - {escape(name)}</h1>'
-        f'<p>Vitórias: {session.victories} | Região: {escape(enemy["region"])}</p>'
-        f'<p>{escape(enemy["name"])}: {state.enemy_hp}/{state.enemy_max} HP | '
-        f'Ataque {enemy["attack"]}<br>'
-        f'{escape(name)}: {state.hp}/{state.hp_max} HP | Escudo {state.shield} | Mana {state.mana}%<br>'
-        f'Nível {session.level} | XP {session.xp}/{xp_for_next_level(session.level)} | '
-        f'Moedas {session.coins}<br>'
-        f'Arma: {escape(weapon_name)} | Dano A: {values["attack"]}<br>'
+        f'<section class="notice"><b>{"CHEFE: " if enemy["is_boss"] else ""}'
+        f'{escape(enemy["name"])}</b> Nv. {enemy["level"]} — '
+        f'{state.enemy_hp}/{state.enemy_max} HP | Região: {escape(enemy["region"])}<br>'
+        f'Habilidade inimiga: {escape(enemy["ability_name"])} '
+        f'({escape(enemy["ability_description"])}). Defesa {enemy["defense"]}<br>'
+        f'{escape(name)} — Nv. {session.level} | XP {session.xp}/{xp_for_next_level(session.level)} | '
+        f'{state.hp}/{state.hp_max} HP | Escudo {state.shield} | Mana {state.mana}% | '
+        f'{session.coins} moedas<br>'
+        f'FOR {stats[0]} AGI {stats[1]} VIG {stats[2]} INT {stats[3]} ESP {stats[4]}<br>'
+        f'Arma: {escape(weapon_name)} | Dano A: {values["attack"]} | '
+        f'Habilidade: {escape(skill["name"])} | Efeitos: {escape(status_text)}</section>'
+        f'<p>Vitórias: {session.victories} | Tabuleiro {size}x{size}</p>'
         '<form method="post" action="/">' + hidden(token, session, "inventory")
         + '<button type="submit">INVENTÁRIO</button></form>'
-        'Habilidade experimental: Golpe de Mana</p>'
+        '<form method="post" action="/">' + hidden(token, session, "skills")
+        + '<button type="submit">HABILIDADES</button></form>'
         f'{gerar.ascii_player(session.class_index, name)}'
         f'{gerar.ascii_enemy(session.enemy_index, enemy["name"])}'
         f'{message}'
@@ -227,6 +386,9 @@ def battle_page(token, session, notice=""):
             body += ('<p><form method="post" action="/">'
                      + hidden(token, session, "inventory")
                      + '<button type="submit">INVENTÁRIO</button></form></p>')
+            body += ('<form method="post" action="/">'
+                     + hidden(token, session, "skills")
+                     + '<button type="submit">HABILIDADES</button></form>')
             body += f'<p>Pontos de atributo disponíveis: {session.attribute_points}</p>'
             if session.attribute_points:
                 body += ('<form method="post" action="/">' + hidden(token, session, "allocate")
@@ -239,12 +401,12 @@ def battle_page(token, session, notice=""):
                      + '<button type="submit">PRÓXIMA BATALHA</button></form>')
         body += '<p><a href="/">Nova partida</a></p>'
         return page(body)
-    body += '<p>Selecione uma peça:</p><form method="post" action="/">' + hidden(token, session, "select")
+    body += '<p>Selecione uma peça:</p><form method="post" action="/" class="board">' + hidden(token, session, "select")
     body += '<table><tbody>'
-    for row in range(4):
+    for row in range(size):
         body += '<tr>'
-        for col in range(4):
-            pos = row * 4 + col
+        for col in range(size):
+            pos = row * size + col
             selected = ' class="selected"' if pos == session.selected else ""
             body += (f'<td><button type="submit" name="position" value="{pos}"{selected} '
                      f'aria-label="Runa {state.board[pos]}, linha {row + 1}, coluna {col + 1}">'
@@ -253,20 +415,35 @@ def battle_page(token, session, notice=""):
     body += '</tbody></table></form>'
     if session.selected is not None:
         pos = session.selected
-        body += (f'<p>Runa {state.board[pos]} - linha {pos // 4 + 1}, coluna {pos % 4 + 1}</p>'
+        body += (f'<p>Runa {state.board[pos]} - linha {pos // size + 1}, coluna {pos % size + 1}</p>'
                  '<form method="post" action="/" class="pad">' + hidden(token, session, "move"))
         controls = {}
         for direction, mark in (("up", "^"), ("left", "&lt;"), ("right", "&gt;"), ("down", "v")):
-            if game_rules.adjacent_position(pos, direction) is None:
+            if game_rules.adjacent_position(pos, direction, size) is None:
                 controls[direction] = '<span>-</span>'
             else:
                 controls[direction] = f'<button name="direction" value="{direction}">{mark}</button>'
+        neighbor_positions = [pos]
+        for direction in game_rules.MOVE_DELTAS:
+            neighbor = game_rules.adjacent_position(pos, direction, size)
+            if neighbor is not None:
+                neighbor_positions.append(neighbor)
+        neighbor_has_wildcard = any(
+            state.board[index] == game_rules.SPECIAL_RUNE for index in neighbor_positions
+        )
+        if neighbor_has_wildcard:
+            body += (
+                '<label>O * representa '
+                '<select name="wildcard_choice" required>'
+                + "".join(f'<option value="{rune}">{rune}</option>' for rune in game_rules.SYMBOLS)
+                + '</select></label>'
+            )
         body += (f'<div>{controls["up"]}</div><div>{controls["left"]}<span></span>'
                  f'{controls["right"]}</div><div>{controls["down"]}</div></form>')
     if state.mana == 100:
         body += ('<form method="post" action="/">' + hidden(token, session, "skill")
-                 + '<button type="submit">USAR GOLPE DE MANA</button></form>')
-    body += '<p>A, D, V e M: ataque, defesa, cura e mana. O coringa ainda não está ativo.</p>'
+                 + f'<button type="submit">USAR {escape(skill["name"])}</button></form>')
+    body += '<p>A, D, V e M: ataque, defesa, cura e mana. Ao trocar *, escolha a runa que ele representa.</p>'
     return page(body)
 
 
@@ -306,6 +483,8 @@ def inventory_page(token, session, notice=""):
         body += (
             f'<p>{escape(item["name"])} — classe '
             f'{escape(game_data.CLASSES[item["class_index"]][0])}; poder {item["power"]}. '
+            f'{escape(item["description"])} '
+            f'{escape(describe_effect(item["effect"]))}. '
         )
         if not compatible:
             body += 'Incompatível com sua classe para equipar.</p>'
@@ -355,13 +534,16 @@ def merchant_page(token, session, notice=""):
     body += '<pre>     O\n    /|\\\n    / \\   [ MERCADOR ]</pre>'
     for item_id in session.shop_offers:
         item = WEAPONS[item_id] if item_id in WEAPONS else RELICS[item_id]
-        owner = (
-            f'Classe: {game_data.CLASSES[item["class_index"]][0]}; poder: {item["power"]}'
-            if item_id in WEAPONS else describe_effect(item["effect"])
-        )
+        if item_id in WEAPONS:
+            details = (
+                f'Classe: {game_data.CLASSES[item["class_index"]][0]}; poder: {item["power"]}. '
+                f'{item["description"]} {describe_effect(item["effect"])}'
+            )
+        else:
+            details = f'{describe_effect(item["effect"])}'
         owned = item_id in (session.inventory_weapons or []) + (session.inventory_relics or [])
         body += (
-            f'<h2>{escape(item["name"])}</h2><p>{escape(owner)} | '
+            f'<h2>{escape(item["name"])}</h2><p>{escape(details)} | '
             f'Preço: {item["price"]} moedas.</p>'
         )
         if owned:
@@ -391,6 +573,8 @@ def session_page(token, session, notice=""):
         return inventory_page(token, session, notice)
     if session.screen == "merchant":
         return merchant_page(token, session, notice)
+    if session.screen == "skills":
+        return skill_page(token, session, notice)
     return battle_page(token, session, notice)
 
 
@@ -398,7 +582,7 @@ def apply_action(session, form):
     action = form.get("action", "")
     if action == "select":
         position = int(form.get("position", "-1"))
-        if not 0 <= position < 16 or session.battle.hp <= 0 or session.battle.enemy_hp <= 0:
+        if not 0 <= position < len(session.battle.board) or session.battle.hp <= 0 or session.battle.enemy_hp <= 0:
             raise ValueError("Seleção inválida.")
         session.selected = position
         session.message = ""
@@ -407,9 +591,12 @@ def apply_action(session, form):
             raise ValueError("Selecione uma peça primeiro.")
         values = current_values(session)
         before = session.battle
+        enemy = encounter_stats(session)
         state, cascades = game_rules.play_battle_move(
             before, session.selected, form.get("direction", ""),
-            values, encounter_stats(session)["attack"], RNG,
+            values, enemy["attack"], RNG,
+            form.get("wildcard_choice") or None,
+            enemy_defense=enemy["defense"], enemy_ability=enemy["ability"],
         )
         session.battle = state
         if cascades:
@@ -424,11 +611,14 @@ def apply_action(session, form):
             if state.enemy_hp == 0 and state.hp > 0:
                 session.message += " " + reward_victory(session)
         else:
-            session.message = "COMBINAÇÃO INVÁLIDA. Nenhuma peça foi movida. Tente outra direção."
+            session.message = "Combinação inválida. Nenhuma peça foi movida. Tente outra peça ou direção."
     elif action == "skill":
         values = current_values(session)
-        session.battle = game_rules.use_mana_skill(session.battle, values)
-        session.message = "Golpe de Mana usado."
+        skill = current_skill(session)
+        session.battle, effect = game_rules.use_class_skill(
+            session.battle, values, skill, encounter_stats(session)["defense"]
+        )
+        session.message = f'{skill["name"]} usada: {SKILL_EFFECT_TEXT[effect]}.'
         if session.battle.enemy_hp == 0:
             session.message += " " + reward_victory(session)
     elif action == "inventory":
@@ -439,6 +629,20 @@ def apply_action(session, form):
     elif action == "return":
         session.screen = session.return_screen
         session.message = ""
+    elif action == "skills":
+        if session.screen != "skills":
+            session.return_screen = session.screen
+        session.screen = "skills"
+        session.message = ""
+    elif action == "equip_skill":
+        skill = SKILLS.get(form.get("skill", ""))
+        if (
+            skill is None or skill["class_index"] != session.class_index
+            or skill["level"] > session.level
+        ):
+            raise ValueError("Habilidade indisponível para esta classe ou nível.")
+        session.skill_id = skill["id"]
+        session.message = f'{skill["name"]} equipada.'
     elif action == "buy":
         if session.screen != "merchant":
             raise ValueError("O mercador não está disponível agora.")
@@ -518,12 +722,31 @@ def apply_action(session, form):
 
 
 def start_next_battle(session):
-    choices = [i for i in range(len(game_data.DYNAMIC_ENCOUNTERS)) if i != session.enemy_index]
-    session.enemy_index = RNG.choice(choices)
+    region = game_data.REGIONS[(session.victories // 5) % len(game_data.REGIONS)]
+    candidates = [
+        index for index, enemy in enumerate(game_data.DYNAMIC_ENCOUNTERS[:len(game_data.CREATURES)])
+        if enemy["region"] == region and enemy["level"] <= session.level + 2
+    ]
+    if not candidates:
+        candidates = [
+            index for index, enemy in enumerate(game_data.DYNAMIC_ENCOUNTERS[:len(game_data.CREATURES)])
+            if enemy["region"] == region
+        ]
+    if len(candidates) > 1 and session.enemy_index in candidates:
+        candidates.remove(session.enemy_index)
+    boss_candidates = [
+        index for index, enemy in enumerate(game_data.DYNAMIC_ENCOUNTERS)
+        if enemy["is_boss"] and enemy["level"] <= session.level + 3
+    ]
+    if session.victories >= 5 and boss_candidates and RNG.random() < 0.08:
+        session.enemy_index = RNG.choice(boss_candidates)
+    else:
+        session.enemy_index = RNG.choice(candidates)
     enemy = encounter_stats(session)
+    size = board_size_for_victories(session.victories)
     session.battle = replace(
-        session.battle, board=game_rules.make_playable_board(RNG), enemy_hp=enemy["hp"],
-        enemy_max=enemy["hp"], shield=0, turn=0
+        session.battle, board=game_rules.make_playable_board(RNG, size=size, with_wildcard=True), enemy_hp=enemy["hp"],
+        enemy_max=enemy["hp"], shield=0, turn=0, statuses=()
     )
     session.selected = None
     if session.battle.hp > 0:
@@ -533,10 +756,10 @@ def start_next_battle(session):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def respond(self, status, content):
-        data = content.encode("utf-8")
+    def respond(self, status, content, content_type="text/html; charset=utf-8"):
+        data = content if isinstance(content, bytes) else content.encode("utf-8")
         self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -547,10 +770,23 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             self.respond(200, "ok")
             return
-        if self.path != "/":
-            self.respond(404, page("<h1>Página não encontrada.</h1>"))
+        if self.path == "/":
+            self.respond(200, menu_page())
             return
-        self.respond(200, start_page())
+        if self.path == "/new-game":
+            self.respond(200, start_page())
+            return
+        if self.path == "/settings":
+            self.respond(200, settings_page())
+            return
+        if self.path == "/music":
+            self.respond(200, music_page())
+            return
+        if self.path in MEDIA_TYPES:
+            asset_path, content_type = MEDIA_TYPES[self.path]
+            self.respond(200, (ROOT / asset_path).read_bytes(), content_type)
+            return
+        self.respond(404, page("<h1>Página não encontrada.</h1>"))
 
     def do_POST(self):
         with STATE_LOCK:

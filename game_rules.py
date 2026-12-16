@@ -15,14 +15,28 @@ MOVE_DELTAS = {
     "left": (0, -1),
     "right": (0, 1),
 }
-EDGES = []
-for row in range(4):
-    for col in range(4):
-        pos = row * 4 + col
-        if col < 3:
-            EDGES.append((pos, pos + 1))
-        if row < 3:
-            EDGES.append((pos, pos + 4))
+def board_size(board):
+    size = int(len(board) ** 0.5)
+    if size not in (4, 5, 6) or size * size != len(board):
+        raise ValueError("O tabuleiro deve ser quadrado, com tamanho 4, 5 ou 6.")
+    return size
+
+
+def edges_for(size=4):
+    if size not in (4, 5, 6):
+        raise ValueError("O tabuleiro deve ter tamanho 4, 5 ou 6.")
+    edges = []
+    for row in range(size):
+        for col in range(size):
+            pos = row * size + col
+            if col < size - 1:
+                edges.append((pos, pos + 1))
+            if row < size - 1:
+                edges.append((pos, pos + size))
+    return edges
+
+
+EDGES = edges_for()
 
 
 def allocations(total_points: int):
@@ -53,73 +67,108 @@ def dist_filename(distribution):
     return "d-" + "-".join(str(x) for x in distribution) + ".html"
 
 
-def match_groups(board):
-    """Encontra sequências horizontais/verticais máximas com 3+ símbolos iguais."""
+def match_groups(board, wildcard_choice=None):
+    """Find maximal horizontal/vertical runs; * adopts the selected basic rune."""
+    size = board_size(board)
+    if wildcard_choice is not None and wildcard_choice not in SYMBOLS:
+        raise ValueError("Escolha uma runa básica para o coringa.")
+
+    def effective(symbol):
+        return wildcard_choice if symbol == SPECIAL_RUNE and wildcard_choice else symbol
+
     groups = []
-    for row in range(4):
+    for row in range(size):
         col = 0
-        while col < 4:
-            symbol = board[row * 4 + col]
+        while col < size:
+            symbol = effective(board[row * size + col])
             end = col + 1
-            while end < 4 and board[row * 4 + end] == symbol:
+            while end < size and effective(board[row * size + end]) == symbol:
                 end += 1
-            if end - col >= 3:
-                groups.append((symbol, [row * 4 + c for c in range(col, end)]))
+            if symbol in SYMBOLS and end - col >= 3:
+                groups.append((symbol, [row * size + c for c in range(col, end)]))
             col = end
-    for col in range(4):
+    for col in range(size):
         row = 0
-        while row < 4:
-            symbol = board[row * 4 + col]
+        while row < size:
+            symbol = effective(board[row * size + col])
             end = row + 1
-            while end < 4 and board[end * 4 + col] == symbol:
+            while end < size and effective(board[end * size + col]) == symbol:
                 end += 1
-            if end - row >= 3:
-                groups.append((symbol, [r * 4 + col for r in range(row, end)]))
+            if symbol in SYMBOLS and end - row >= 3:
+                groups.append((symbol, [r * size + col for r in range(row, end)]))
             row = end
     return groups
 
 
 def matching_moves(board):
+    size = board_size(board)
     moves = []
-    for left, right in EDGES:
+    for left, right in edges_for(size):
         swapped = list(board)
         swapped[left], swapped[right] = swapped[right], swapped[left]
-        groups = match_groups(swapped)
-        if groups:
-            moves.append((left, right, swapped, groups))
+        choices = SYMBOLS if SPECIAL_RUNE in (board[left], board[right]) else (None,)
+        for choice in choices:
+            groups = match_groups(swapped, choice)
+            if groups:
+                moves.append((left, right, tuple(swapped), groups))
+                break
     return moves
 
 
-def adjacent_position(position: int, direction: str):
+def cascade_groups(board, wildcard_choice=None):
+    if wildcard_choice is not None or SPECIAL_RUNE not in board:
+        return match_groups(board, wildcard_choice)
+    for rune in SYMBOLS:
+        groups = match_groups(board, rune)
+        if any(
+            SPECIAL_RUNE in (board[position] for position in positions)
+            for _, positions in groups
+        ):
+            return groups
+    return match_groups(board)
+
+
+def adjacent_position(position: int, direction: str, size: int = 4):
     """Return the neighboring board index, or None when the move leaves the board."""
-    if direction not in MOVE_DELTAS or not 0 <= position < 16:
+    if direction not in MOVE_DELTAS or size not in (4, 5, 6) or not 0 <= position < size * size:
         raise ValueError("Posição ou direção inválida.")
-    row, col = divmod(position, 4)
+    row, col = divmod(position, size)
     row_delta, col_delta = MOVE_DELTAS[direction]
     next_row, next_col = row + row_delta, col + col_delta
-    if not (0 <= next_row < 4 and 0 <= next_col < 4):
+    if not (0 <= next_row < size and 0 <= next_col < size):
         return None
-    return next_row * 4 + next_col
+    return next_row * size + next_col
 
 
-def attempt_move(board, position: int, direction: str):
+def attempt_move(board, position: int, direction: str, wildcard_choice=None):
     """Return a swapped board only when the adjacent move creates a match."""
-    neighbor = adjacent_position(position, direction)
+    size = board_size(board)
+    neighbor = adjacent_position(position, direction, size)
     if neighbor is None:
         return tuple(board), ()
     swapped = list(board)
     swapped[position], swapped[neighbor] = swapped[neighbor], swapped[position]
-    groups = tuple(match_groups(swapped))
+    uses_wildcard = SPECIAL_RUNE in (board[position], board[neighbor])
+    if uses_wildcard and wildcard_choice is None:
+        return tuple(board), ()
+    if not uses_wildcard and wildcard_choice is not None:
+        raise ValueError("O coringa não faz parte desta troca.")
+    groups = tuple(match_groups(swapped, wildcard_choice if uses_wildcard else None))
     if not groups:
         return tuple(board), ()
     return tuple(swapped), groups
 
 
-def make_playable_board(rng):
-    """Create a fresh 4x4 board for the future stateful game."""
+def make_playable_board(rng, size=4, with_wildcard=False):
+    """Create a clean 4x4, 5x5, or 6x6 board with at least three legal swaps."""
+    if size not in (4, 5, 6):
+        raise ValueError("O tabuleiro deve ter tamanho 4, 5 ou 6.")
     for _ in range(100_000):
-        board = tuple(rng.choice(SYMBOLS) for _ in range(16))
-        if set(board) != set(SYMBOLS) or match_groups(board):
+        board = [rng.choice(SYMBOLS) for _ in range(size * size)]
+        if with_wildcard:
+            board[rng.choice(range(size * size))] = SPECIAL_RUNE
+        board = tuple(board)
+        if not set(SYMBOLS) <= set(board) or match_groups(board):
             continue
         moves = matching_moves(board)
         if len(moves) >= 3 and len({group[0] for move in moves for group in move[3]}) >= 2:
@@ -127,31 +176,35 @@ def make_playable_board(rng):
     raise RuntimeError("Não foi possível gerar um tabuleiro jogável.")
 
 
-def resolve_board_move(board, position: int, direction: str, rng):
+def resolve_board_move(board, position: int, direction: str, rng, wildcard_choice=None):
     """Resolve one swap and its cascades without mutating the input board."""
-    if len(board) != 16 or any(symbol not in SYMBOLS for symbol in board):
-        raise ValueError("O tabuleiro deve conter 16 runas básicas.")
+    size = board_size(board)
+    if any(symbol not in SYMBOLS + (SPECIAL_RUNE,) for symbol in board):
+        raise ValueError("O tabuleiro contém uma runa desconhecida.")
     if match_groups(board):
         raise ValueError("O tabuleiro não pode ter combinações antes da troca.")
-    swapped, groups = attempt_move(board, position, direction)
+    swapped, groups = attempt_move(board, position, direction, wildcard_choice)
     if not groups:
         return tuple(board), ()
     current = list(swapped)
     cascades = []
+    wildcard_enabled = SPECIAL_RUNE in board
     for _ in range(1000):
         if not groups:
             return tuple(current), tuple(cascades)
         removed = sorted({position for _, positions in groups for position in positions})
         cascades.append(tuple((symbol, tuple(positions)) for symbol, positions in groups))
-        for col in range(4):
+        for col in range(size):
             remaining = [
-                current[row * 4 + col] for row in range(4)
-                if row * 4 + col not in removed
+                current[row * size + col] for row in range(size)
+                if row * size + col not in removed
             ]
-            refill = [rng.choice(SYMBOLS) for _ in range(4 - len(remaining))]
+            refill = [rng.choice(SYMBOLS) for _ in range(size - len(remaining))]
             for row, symbol in enumerate(refill + remaining):
-                current[row * 4 + col] = symbol
-        groups = match_groups(current)
+                current[row * size + col] = symbol
+        if wildcard_enabled and SPECIAL_RUNE not in current:
+            current[0] = SPECIAL_RUNE
+        groups = cascade_groups(current, wildcard_choice)
     raise RuntimeError("Limite de cascatas excedido; a jogada não foi aplicada.")
 
 
@@ -211,15 +264,88 @@ class BattleState:
     shield: int
     mana: int
     turn: int = 0
+    statuses: tuple[tuple[str, int, int], ...] = ()
 
 
-def play_battle_move(state: BattleState, position: int, direction: str, values, enemy_attack: int, rng):
+SKILL_KINDS = {
+    "strike", "heavy", "heal", "shield", "focus", "weaken", "pierce",
+    "drain", "stun", "burst", "barrier", "regenerate", "curse", "evade",
+    "harvest",
+}
+
+
+def status_values(state):
+    return {name: (amount, turns) for name, amount, turns in state.statuses}
+
+
+def add_status(state, name, amount, turns):
+    statuses = status_values(state)
+    old_amount, old_turns = statuses.get(name, (0, 0))
+    statuses[name] = (max(old_amount, amount), max(old_turns, turns))
+    packed = tuple((key, value, duration) for key, (value, duration) in sorted(statuses.items()))
+    return replace(state, statuses=packed)
+
+
+def use_class_skill(state, values, skill, enemy_defense=0):
+    """Use one unlocked class skill at full mana and apply its combat effect."""
+    if state.hp <= 0 or state.enemy_hp <= 0 or state.mana < 100:
+        raise ValueError("Habilidade indisponível.")
+    if skill["kind"] not in SKILL_KINDS or skill["potency"] < 1:
+        raise ValueError("Efeito de habilidade desconhecido.")
+
+    potency = skill["potency"]
+    hp, enemy_hp, shield = state.hp, state.enemy_hp, state.shield
+    updated = state
+    kind = skill["kind"]
+    if kind == "strike":
+        enemy_hp = max(0, enemy_hp - max(0, values["special_damage"] * potency - enemy_defense))
+    elif kind == "heavy":
+        enemy_hp = max(0, enemy_hp - max(0, values["attack"] * (2 + potency) - enemy_defense))
+    elif kind == "heal":
+        hp = min(state.hp_max, hp + values["healing"] * (2 + potency))
+    elif kind == "shield":
+        shield += values["shield_power"] * (2 + potency)
+    elif kind == "focus":
+        updated = add_status(updated, "attack", potency, 2 + potency)
+    elif kind == "weaken":
+        updated = add_status(updated, "enemy_attack", potency, 2 + potency)
+    elif kind == "pierce":
+        enemy_hp = max(0, enemy_hp - values["attack"] * (2 + potency))
+    elif kind == "drain":
+        damage = max(0, values["attack"] * (2 + potency) - enemy_defense)
+        enemy_hp = max(0, enemy_hp - damage)
+        hp = min(state.hp_max, hp + damage // 3)
+    elif kind == "stun":
+        updated = add_status(updated, "stun", 1, 1)
+    elif kind == "burst":
+        enemy_hp = max(0, enemy_hp - max(0, values["special_damage"] * (1 + potency) - enemy_defense))
+    elif kind == "barrier":
+        shield += values["shield_power"] * (2 + potency)
+        updated = add_status(updated, "damage_reduction", potency, 1)
+    elif kind == "regenerate":
+        updated = add_status(updated, "regeneration", values["healing"] * potency, 2 + potency)
+    elif kind == "curse":
+        updated = add_status(updated, "enemy_defense", potency, 2 + potency)
+    elif kind == "evade":
+        updated = add_status(updated, "dodge", 1, 1)
+    elif kind == "harvest":
+        updated = add_status(updated, "coin_bonus", potency * 3, 99)
+    return replace(updated, hp=hp, enemy_hp=enemy_hp, shield=shield, mana=0), kind
+
+
+def play_battle_move(
+    state: BattleState, position: int, direction: str, values, enemy_attack: int, rng,
+    wildcard_choice=None, enemy_defense=0, enemy_ability="none",
+):
     """Apply one move and at most one enemy attack; invalid moves return the same state."""
     if state.hp <= 0 or state.enemy_hp <= 0:
         raise ValueError("A batalha já terminou.")
-    board, cascades = resolve_board_move(state.board, position, direction, rng)
+    board, cascades = resolve_board_move(
+        state.board, position, direction, rng, wildcard_choice
+    )
     if not cascades:
         return state, ()
+    active = status_values(state)
     hp, enemy_hp, shield, mana = state.hp, state.enemy_hp, state.shield, state.mana
     for groups in cascades:
         cells = {rune: set() for rune in SYMBOLS}
@@ -231,31 +357,66 @@ def play_battle_move(state: BattleState, position: int, direction: str, values, 
             if count < 3:
                 continue
             if rune == "A":
-                enemy_hp = max(0, enemy_hp - values["attack"] * count // 3)
+                attack = values["attack"] + active.get("attack", (0, 0))[0]
+                defense = max(0, enemy_defense - active.get("enemy_defense", (0, 0))[0])
+                damage = max(0, attack * count // 3 - defense)
+                enemy_hp = max(0, enemy_hp - damage)
             elif rune == "D":
                 shield += values["shield_power"] * count // 3
             elif rune == "V":
                 hp = min(state.hp_max, hp + values["healing"] * count // 3)
             else:
                 mana = min(100, mana + values["mana_per_match"] * count // 3)
-    if enemy_hp > 0:
-        incoming = max(1, enemy_attack - values["stats"][1] // 7)
-        hp = max(0, hp - max(0, incoming - shield - values.get("damage_reduction", 0)))
+    regeneration = active.get("regeneration", (0, 0))[0]
+    if hp > 0 and regeneration:
+        hp = min(state.hp_max, hp + regeneration)
+    if enemy_hp > 0 and active.get("stun", (0, 0))[0] == 0:
+        incoming = max(
+            1, enemy_attack - active.get("enemy_attack", (0, 0))[0]
+            - values["stats"][1] // 7
+        )
+        if enemy_ability == "ferocity":
+            incoming += 2
+        shield_absorption = shield // 2 if enemy_ability == "shatter" else shield
+        damage_reduction = (
+            values.get("damage_reduction", 0)
+            + active.get("damage_reduction", (0, 0))[0]
+        )
+        incoming_damage = (
+            0 if active.get("dodge", (0, 0))[0]
+            else max(0, incoming - shield_absorption - damage_reduction)
+        )
+        hp = max(0, hp - incoming_damage)
+        if enemy_ability == "venom":
+            hp = max(0, hp - 2)
+        if enemy_ability == "drain":
+            mana = max(0, mana - 15)
+        if enemy_ability == "ward":
+            enemy_hp = min(state.enemy_max, enemy_hp + 2)
     # Shield applies to this response only, including any unused portion.
     shield = 0
+    next_statuses = []
+    for name, amount, turns in state.statuses:
+        if name == "coin_bonus":
+            next_statuses.append((name, amount, turns))
+        elif turns > 1:
+            next_statuses.append((name, amount, turns - 1))
     if hp > 0 and enemy_hp > 0 and not matching_moves(board):
-        board = make_playable_board(rng)
+        board = make_playable_board(
+            rng, size=board_size(board), with_wildcard=SPECIAL_RUNE in board
+        )
     return replace(
         state, board=board, hp=hp, enemy_hp=enemy_hp, shield=shield, mana=mana,
-        turn=state.turn + 1,
+        turn=state.turn + 1, statuses=tuple(next_statuses),
     ), cascades
 
 
-def use_mana_skill(state: BattleState, values):
+def use_mana_skill(state: BattleState, values, enemy_defense=0):
     """Use the temporary generic skill without consuming a board turn."""
     if state.hp <= 0 or state.enemy_hp <= 0 or state.mana < 100:
         raise ValueError("Habilidade indisponível.")
-    return replace(state, mana=0, enemy_hp=max(0, state.enemy_hp - values["special_damage"]))
+    damage = max(0, values["special_damage"] - enemy_defense)
+    return replace(state, mana=0, enemy_hp=max(0, state.enemy_hp - damage))
 
 
 def simulate_tutorial(base_stats, distribution, class_index):

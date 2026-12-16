@@ -38,6 +38,80 @@ class Match3Tests(unittest.TestCase):
             self.assertGreaterEqual(len(moves), 3)
             self.assertGreaterEqual(len({g[0] for move in moves for g in move[3]}), 2)
 
+    def test_100_boards_at_each_campaign_size_with_wildcards(self):
+        for size in (4, 5, 6):
+            rng = random.Random(140 + size)
+            for attempt in range(100):
+                with_wildcard = attempt % 2 == 0
+                board = rules.make_playable_board(
+                    rng, size=size, with_wildcard=with_wildcard
+                )
+                self.assertEqual(len(board), size * size)
+                self.assertTrue(set(rules.SYMBOLS) <= set(board))
+                self.assertEqual("*" in board, with_wildcard)
+                self.assertFalse(rules.match_groups(board))
+                self.assertGreaterEqual(len(rules.matching_moves(board)), 3)
+
+    def test_every_position_has_only_orthogonal_neighbors_at_each_size(self):
+        for size in (4, 5, 6):
+            for position in range(size * size):
+                row, col = divmod(position, size)
+                neighbors = [
+                    rules.adjacent_position(position, direction, size)
+                    for direction in rules.MOVE_DELTAS
+                ]
+                active = [neighbor for neighbor in neighbors if neighbor is not None]
+                self.assertEqual(len(active), 4 - (row in (0, size - 1)) - (col in (0, size - 1)))
+                self.assertTrue(all(abs(neighbor - position) in (1, size) for neighbor in active))
+
+    def test_wildcard_requires_choice_and_joins_selected_rune(self):
+        board = (
+            "A", "A", "D", "*",
+            "D", "V", "M", "A",
+            "M", "D", "V", "A",
+            "V", "M", "D", "V",
+        )
+        self.assertFalse(rules.match_groups(board))
+        invalid, groups = rules.attempt_move(board, 3, "left")
+        self.assertEqual(invalid, board)
+        self.assertFalse(groups)
+        swapped, groups = rules.attempt_move(board, 3, "left", "A")
+        self.assertNotEqual(swapped, board)
+        self.assertEqual(groups[0][0], "A")
+        self.assertEqual(len(groups[0][1]), 3)
+
+    def test_wildcard_can_join_an_automatic_cascade_deterministically(self):
+        board = (
+            "A", "A", "*", "D",
+            "D", "V", "M", "A",
+            "M", "D", "V", "A",
+            "V", "M", "D", "V",
+        )
+        self.assertFalse(rules.match_groups(board))
+        groups = rules.cascade_groups(board)
+        self.assertEqual(groups[0], ("A", [0, 1, 2]))
+
+    def test_wildcard_match_resolves_before_single_enemy_response(self):
+        board = (
+            "A", "A", "D", "*",
+            "D", "V", "M", "A",
+            "M", "D", "V", "A",
+            "V", "M", "D", "V",
+        )
+        values = rules.calculate_stats(game_data.CLASSES[0][3], (6, 0, 0, 0, 0))
+        state = rules.BattleState(board, 26, 26, 100, 100, 0, 0)
+        rng = random.Random(21)
+        cascades = ((("A", (0, 1, 2)),),)
+        with patch.object(rules, "resolve_board_move", return_value=(board, cascades)) as resolve:
+            result, applied = rules.play_battle_move(
+                state, 3, "left", values, 2, rng, wildcard_choice="A"
+            )
+        resolve.assert_called_once_with(board, 3, "left", rng, "A")
+        self.assertEqual(applied, cascades)
+        self.assertEqual(result.turn, 1)
+        self.assertEqual(result.hp, 24)
+        self.assertEqual(result.enemy_hp, 100 - values["attack"])
+
     def test_invalid_moves_leave_board_and_combat_unchanged(self):
         board, _, _, _, _ = rules.make_board("M", 5)
         state = rules.BattleState(board, 20, 26, 15, 15, 0, 0)
@@ -170,6 +244,32 @@ class ServerTests(unittest.TestCase):
         response = self.conn.getresponse()
         return response.status, response.read().decode()
 
+    def get(self, path):
+        self.conn.request("GET", path)
+        response = self.conn.getresponse()
+        return response.status, response.getheader("Content-Type"), response.read()
+
+    def test_menu_settings_music_and_local_audio_routes(self):
+        status, content_type, body = self.get("/")
+        self.assertEqual(status, 200)
+        self.assertTrue(content_type.startswith("text/html"))
+        html = body.decode()
+        self.assertIn('href="/new-game">JOGAR', html)
+        self.assertIn('href="/settings">CONFIGURAÇÕES', html)
+        self.assertIn('href="/music">MÚSICA', html)
+        self.assertNotIn("<script", html)
+        status, _, settings = self.get("/settings")
+        self.assertEqual(status, 200)
+        self.assertIn(b"n\xc3\xa3o h\xc3\xa1 op\xc3\xa7\xc3\xb5es", settings.lower())
+        status, _, music = self.get("/music")
+        self.assertEqual(status, 200)
+        self.assertIn(b'controls loop preload="none"', music)
+        self.assertNotIn(b"autoplay", music)
+        status, content_type, audio = self.get("/assets/tema-rpg.mp3")
+        self.assertEqual(status, 200)
+        self.assertEqual(content_type, "audio/mpeg")
+        self.assertGreater(len(audio), 1000)
+
     def test_health_endpoint(self):
         self.conn.request("GET", "/health")
         response = self.conn.getresponse()
@@ -204,7 +304,7 @@ class ServerTests(unittest.TestCase):
             "action": "move", "direction": direction, "token": token, "revision": 1,
         })
         self.assertEqual(status, 200)
-        self.assertIn("COMBINAÇÃO INVÁLIDA", html)
+        self.assertIn("Combinação inválida. Nenhuma peça foi movida. Tente outra peça ou direção.", html)
         self.assertEqual(session.battle, before)
         session.touched -= servidor.SESSION_SECONDS + 1
         status, _ = self.post({
@@ -230,22 +330,94 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(servidor.SESSIONS)
 
     def test_equipment_and_relic_catalogs_have_live_effects(self):
-        self.assertEqual(len(servidor.WEAPONS), 150)
+        self.assertEqual(len(servidor.WEAPONS), 1000)
         self.assertEqual(len(servidor.RELICS), 50)
         for class_index in range(50):
             items = [
                 item for item in servidor.WEAPONS.values()
                 if item["class_index"] == class_index
             ]
-            self.assertEqual(len(items), 3)
-            self.assertEqual(len({item["name"] for item in items}), 3)
-            self.assertEqual(len({item["power"] for item in items}), 3)
+            self.assertEqual(len(items), 20)
+            self.assertEqual(len({item["name"] for item in items}), 20)
+            self.assertEqual(len({item["id"] for item in items}), 20)
+            self.assertEqual(len({tuple(item["effect"].items()) for item in items}), 20)
+            self.assertTrue(all(item["description"] for item in items))
+        self.assertEqual(len(game_data.SKILLS), 750)
+        for class_index in range(50):
+            skills = [
+                skill for skill in game_data.SKILLS
+                if skill["class_index"] == class_index
+            ]
+            self.assertEqual(len(skills), 15)
+            self.assertEqual(len({skill["name"] for skill in skills}), 15)
+            self.assertEqual(
+                {skill["kind"] for skill in skills},
+                {effect[0] for effect in game_data.SKILL_EFFECTS},
+            )
         effect_types = {next(iter(item["effect"])) for item in servidor.RELICS.values()}
         self.assertEqual(
             effect_types,
             {"attack", "hp", "shield", "healing", "mana", "defense", "coins", "special"},
         )
         self.assertTrue(all(len(item["effect"]) == 1 for item in servidor.RELICS.values()))
+        self.assertEqual(
+            len({tuple(item["effect"].items()) for item in servidor.RELICS.values()}), 50
+        )
+
+    def test_all_class_skill_effects_spend_mana_and_change_combat(self):
+        values = rules.calculate_stats(game_data.CLASSES[0][3], (6, 0, 0, 0, 0))
+        state = rules.BattleState(
+            rules.make_playable_board(random.Random(321)), 5, 26, 100, 100, 0, 100
+        )
+        for kind, _ in game_data.SKILL_EFFECTS:
+            skill = {"kind": kind, "potency": 1}
+            result, applied = rules.use_class_skill(state, values, skill, enemy_defense=2)
+            with self.subTest(kind=kind):
+                self.assertEqual(applied, kind)
+                self.assertEqual(result.mana, 0)
+                self.assertTrue(
+                    result.enemy_hp < state.enemy_hp or result.hp > state.hp
+                    or result.shield > state.shield or result.statuses
+                )
+
+    def test_skills_unlock_by_level_and_equipped_skill_changes_effect(self):
+        session = servidor.new_session(0, (6, 0, 0, 0, 0))
+        self.assertEqual(len(servidor.available_skills(session)), 1)
+        token = "test-token"
+        servidor.SESSIONS[token] = session
+        session.level = 2
+        status, html = self.post({
+            "action": "skills", "token": token, "revision": 0,
+        })
+        self.assertEqual(status, 200)
+        self.assertIn("Ação Precisa de Agricultor", html)
+        self.assertIn("EQUIPAR", html)
+        status, html = self.post({
+            "action": "equip_skill", "skill": "skill:0:1",
+            "token": token, "revision": 1,
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(session.skill_id, "skill:0:1")
+        self.assertIn("Ação Precisa de Agricultor equipada", html)
+        self.assertEqual(servidor.current_skill(session)["id"], "skill:0:1")
+        status, _ = self.post({
+            "action": "return", "token": token, "revision": 2,
+        })
+        self.assertEqual(status, 200)
+        session.battle = rules.replace(
+            session.battle, hp=5, mana=100, enemy_hp=100, enemy_max=100
+        )
+        status, html = self.post({
+            "action": "skill", "token": token, "revision": 3,
+        })
+        self.assertEqual(status, 200)
+        self.assertIn("Ação Precisa de Agricultor usada", html)
+        self.assertEqual(session.battle.mana, 0)
+        self.assertLess(session.battle.enemy_hp, 100)
+        self.assertEqual(self.post({
+            "action": "equip_skill", "skill": "skill:1:0",
+            "token": token, "revision": 4,
+        })[0], 400)
 
     def test_encounters_scale_rewards_and_regions_over_time(self):
         session = servidor.new_session(0, (6, 0, 0, 0, 0))
@@ -260,6 +432,54 @@ class ServerTests(unittest.TestCase):
         session.victories = 9
         after_nine = servidor.encounter_stats(session)
         self.assertEqual(after_nine["attack"], first["attack"] + 1)
+
+    def test_every_catalog_creature_and_boss_has_a_combat_profile(self):
+        encounters = game_data.DYNAMIC_ENCOUNTERS
+        self.assertEqual(len(game_data.CREATURES), 150)
+        self.assertEqual(len(game_data.BOSSES), 50)
+        self.assertEqual(len(encounters), 200)
+        for index, enemy in enumerate(encounters):
+            with self.subTest(enemy=enemy["name"]):
+                self.assertEqual(enemy["is_boss"], index >= len(game_data.CREATURES))
+                self.assertGreater(enemy["hp"], 0)
+                self.assertGreater(enemy["attack"], 0)
+                self.assertGreaterEqual(enemy["defense"], 0)
+                self.assertGreater(enemy["xp"], 0)
+                self.assertGreater(enemy["coins"], 0)
+                self.assertIn(enemy["region"], game_data.REGIONS)
+                self.assertIn(enemy["ability"], {item[0] for item in game_data.ENEMY_ABILITIES})
+
+    def test_board_expands_at_campaign_milestones_and_shows_joker_choice(self):
+        self.assertEqual(
+            [servidor.board_size_for_victories(n) for n in (0, 14, 15, 34, 35)],
+            [4, 4, 5, 5, 6],
+        )
+        session = servidor.new_session(0, (6, 0, 0, 0, 0))
+        token = "test-token"
+        for wins, size in ((14, 4), (15, 5), (35, 6)):
+            with self.subTest(wins=wins):
+                board = rules.make_playable_board(
+                    random.Random(wins), size=size, with_wildcard=True
+                )
+                session.victories = wins
+                session.battle = rules.replace(
+                    session.battle, board=board, enemy_hp=20, enemy_max=20
+                )
+                session.selected = board.index(rules.SPECIAL_RUNE)
+                html = servidor.battle_page(token, session)
+                self.assertIn(f"Tabuleiro {size}x{size}", html)
+                self.assertIn('name="wildcard_choice" required', html)
+                self.assertEqual(html.count("<tr>"), size)
+
+    def test_boss_can_be_selected_as_a_distinct_campaign_encounter(self):
+        session = servidor.new_session(0, (6, 0, 0, 0, 0))
+        session.victories = 5
+        session.level = 8
+        with patch.object(servidor, "RNG", PredictableRng(7, chance=0.01)):
+            servidor.start_next_battle(session)
+        enemy = servidor.encounter_stats(session)
+        self.assertTrue(enemy["is_boss"])
+        self.assertIn("CHEFE:", servidor.battle_page("test-token", session))
 
     def test_move_updates_session_and_old_form_cannot_repeat_it(self):
         board, left, right, _, _ = rules.make_board("M", 5)

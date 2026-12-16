@@ -18,22 +18,26 @@ python verificar.py
 
 O conteúdo publicado não usa JavaScript, cookies, armazenamento local ou recursos externos.
 
-## Experimento local: batalha com estado
+## Campanha dinâmica experimental
 
-Uma versão experimental separada usa Python no computador e apenas formulários HTML no navegador:
+Uma campanha separada usa Python no servidor e formulários HTML comuns, sem scripts no navegador.
 
 ```bash
 python -m unittest -v test_jogo
 python servidor.py
 ```
 
-Abra `http://127.0.0.1:8000/` no mesmo computador. É possível escolher qualquer classe, distribuir seus pontos e enfrentar três inimigos com HP e ataque diferentes. Após vencer, o jogador recebe XP e moedas, pode gastar pontos de atributo ganhos por nível e escolher a próxima batalha sem perder o estado. A cada transição há 30% de chance de aparecer um mercador, nunca em duas visitas consecutivas. Ele oferece duas armas e uma relíquia aleatórias; a compra desconta o saldo, verifica duplicatas e mantém o item no inventário. Há três níveis de arma inicial por classe (150 itens no total); armas de outra classe podem ser guardadas, mas não equipadas. As 50 relíquias têm efeitos numéricos funcionais. Dano, HP, escudo, cura, carga, defesa, Golpe de Mana e moedas de vitória consideram os efeitos equipados. Os encontros escalam em HP, ataque e recompensa após cada grupo de três vitórias; a região exibida avança a cada cinco. O tabuleiro oferece pelo menos três trocas iniciais, com pelo menos dois tipos de runa combináveis; jogadas válidas removem runas, aplicam gravidade, reposição e cascatas antes de um único contra-ataque. O escudo dura apenas até a próxima resposta inimiga; sequências com quatro ou mais runas ampliam o efeito proporcionalmente, e cruzamentos não contam a mesma casa duas vezes. Se faltar uma jogada, um novo tabuleiro é gerado.
+Abra `http://127.0.0.1:8000/` no mesmo computador. O menu abre a criação de ficha, configurações informativas e o player de música local. É possível escolher uma das 50 classes, distribuir todos os pontos e iniciar uma sessão temporária. As primeiras batalhas começam em 4x4; o tabuleiro passa a 5x5 após 15 vitórias e 6x6 após 35. Cada tabuleiro começa sem trios e oferece pelo menos três trocas possíveis. A runa `*` pode ser associada a A, D, V ou M ao ser trocada; combinações, gravidade, reposição e cascatas são resolvidas antes de uma única resposta inimiga.
+
+O catálogo dinâmico gera fichas de combate para as 150 criaturas e 50 chefes, com região, nível, HP, ataque, defesa, recompensa e uma de cinco habilidades de inimigo. Chefes podem aparecer a partir da quinta vitória. O mercador aparece com 30% de chance entre batalhas, sem visitas seguidas, e oferece duas armas/ferramentas e uma relíquia aleatórias. Há 20 equipamentos por classe (1.000 no total), com efeitos funcionais, e 50 relíquias com efeitos numéricos; armas de outras classes podem ser compradas, mas não equipadas. Cada classe tem 15 habilidades desbloqueadas por nível, com efeitos de combate como dano, cura, escudo, foco, enfraquecimento, atordoamento, esquiva e bônus de moedas. XP, níveis, pontos de atributo, moedas, equipamento e habilidade equipada alteram a sessão.
+
+As fichas de criaturas, habilidades e equipamentos são geradas a partir dos catálogos existentes e de conjuntos de regras compartilhados; não são 1.200 fichas narrativas escritas individualmente. As habilidades têm 15 efeitos mecânicos distintos por classe, mas ainda usam nomes/descrições parcialmente derivados de modelos. Os inimigos usam cinco arquétipos de habilidade recorrentes, não 200 comportamentos exclusivos.
 
 A partida existe apenas na memória do processo, expira após 30 minutos de inatividade e desaparece quando o servidor para. Fechar o navegador não encerra imediatamente a sessão. A revisão de cada formulário impede que uma página antiga repita uma ação já processada. O servidor usa `127.0.0.1` por padrão (o endereço e a porta podem ser configurados por `HOST` e `PORT`), mas não tem persistência nem configuração de produção e **não está pronto para hospedagem pública**.
 
-Esse experimento não substitui nem altera o tutorial estático do GitHub Pages. Para disponibilizar uma versão dinâmica aos jogadores será necessário um serviço Python próprio, com revisão de segurança, sessões temporárias e configuração de hospedagem; o GitHub Pages não executa Python. Não há servidor dinâmico publicado nem alteração no endereço existente.
+Esse experimento não substitui nem altera o tutorial estático do GitHub Pages. O Pages não executa Python; o servidor dinâmico ainda precisa ser publicado separadamente em um serviço Python. Não há servidor dinâmico publicado nem URL pública para a campanha.
 
-**Ainda não implementados no experimento:** os demais 147 inimigos e os chefes, 20 equipamentos por classe (há somente três níveis da arma inicial), armaduras, habilidades próprias por classe, coringa, tabuleiros 5x5/6x6, encontros temáticos por região e áudio integrado. Os nomes de região são apenas progressão visual, não mapas com regras próprias. A compatibilidade com Android e com o B40/clone real ainda não foi testada.
+**Ainda pendente ou parcial no experimento:** fichas individuais e comportamento exclusivo para cada inimigo/chefe; habilidades narrativas totalmente próprias para cada classe; ajuste de dificuldade e balanceamento por região; configurações jogáveis; e revisão de segurança/configuração para hospedagem pública. Não há armaduras, como definido no relatório. A compatibilidade com Android e com o B40/clone real ainda não foi testada.
 
 ## Conteúdo
 

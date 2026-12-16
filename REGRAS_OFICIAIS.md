@@ -39,13 +39,15 @@ Os seis estados pré-calculados usam as runas A, D, V, M, M e M, apresentados um
 
 A runa especial * está planejada, mas não aparece nos tabuleiros ativos desta edição.
 
-### Experimento local separado
+### Campanha dinâmica experimental
 
-O servidor experimental opcional inicia uma batalha com tabuleiro gerado sem trios prontos e com ao menos três trocas possíveis. Após uma troca válida, resolve todas as combinações, faz as peças caírem, repõe os espaços e resolve cascatas antes de uma resposta inimiga. Em cada cascata, cada runa aplica seu efeito básico multiplicado pela quantidade de casas combinadas e dividido por três, com divisão inteira; uma casa compartilhada por linhas cruzadas é contada uma vez para aquela runa. O escudo é consumido ou descartado após a próxima resposta. Se não restar nenhuma troca válida, um novo tabuleiro é gerado.
+O servidor Python separado inicia uma sessão com tabuleiro gerado sem trios prontos e com ao menos três trocas possíveis. As batalhas começam em 4x4; o tabuleiro cresce para 5x5 após 15 vitórias e 6x6 após 35. A runa `*` pode ser trocada por A, D, V ou M; combinações, gravidade, reposição e cascatas são resolvidas antes de uma única resposta inimiga. A casa compartilhada por linhas cruzadas conta uma vez por runa. O escudo é consumido ou descartado após a próxima resposta. Se não restar jogada válida, um novo tabuleiro é gerado.
 
-Após uma vitória, o experimento concede XP e moedas, dois pontos por nível e permite iniciar outra batalha com o estado mantido. Três criaturas participam; após cada três vitórias o HP e as recompensas sobem, e o ataque aumenta a cada nove vitórias. A região mostrada muda a cada cinco vitórias, sem ainda alterar as regras do encontro. Cada transição oferece 30% de chance de uma visita de mercador, impedindo visitas em batalhas consecutivas. O mercador vende duas armas aleatórias do catálogo de 150 armas (três níveis para cada arma inicial de classe) e uma relíquia aleatória das 50 disponíveis. Armas de outras classes podem ser compradas e guardadas, mas não equipadas. O custo é descontado imediatamente e itens duplicados não podem ser comprados.
+Após vitórias, a campanha concede XP e moedas, dá dois pontos de atributo por nível e mantém o progresso na sessão. HP e recompensas sobem a cada três vitórias; o ataque aumenta a cada nove. A região muda a cada cinco vitórias, mas ainda não possui regras ou encontros exclusivos. A cada transição há 30% de chance de mercador, sem visitas consecutivas. O mercador vende duas armas/ferramentas e uma relíquia aleatórias; o custo é descontado imediatamente e duplicatas não podem ser compradas.
 
-As 50 relíquias recebem efeitos simples definidos pelos dados do projeto: ataque, HP máximo, escudo, cura, carga, redução de dano, moedas de vitória ou dano especial. Equipar uma relíquia altera os cálculos da batalha; somente uma fica equipada por vez. Ainda não há 20 equipamentos independentes por classe, armaduras, habilidades próprias por classe ou chefes ativos. A habilidade é o Golpe de Mana genérico e o coringa não está ativo. Esta versão é um teste local e não altera o tutorial estático publicado.
+O catálogo tem 20 equipamentos por classe (1.000 no total), com efeitos funcionais, e 50 relíquias com modificadores para ataque, HP, escudo, cura, mana, defesa, dano especial ou moedas. Uma relíquia fica equipada por vez. Cada classe tem 15 habilidades desbloqueadas por nível; seus efeitos podem causar dano, curar, conceder escudo, foco ou esquiva, e enfraquecer ou atordoar o inimigo. Chefes podem aparecer a partir da quinta vitória. As 150 criaturas e 50 chefes têm fichas de combate geradas com atributos, região, recompensas e um de cinco arquétipos de habilidade.
+
+É conteúdo experimental local, separado do tutorial estático. Nomes, descrições e fichas são em parte derivados dos catálogos e de modelos compartilhados; as criaturas não têm 200 comportamentos exclusivos, e as habilidades ainda não são todas escritas individualmente para cada classe.
 
 ## Música
 
@@ -53,18 +55,16 @@ A página `musica.html` oferece um player HTML nativo com controles e repetiçã
 
 ## 5. Conteúdo ativo e catálogos
 
-O bestiário contém 150 nomes de criaturas e 50 nomes de chefes. Somente o Rato de Cinzas participa do tutorial; os outros 149 monstros e os 50 chefes ainda não possuem encontros jogáveis. O Rato não tem ficha individual: seu HP inicial é o dano A mais o dano de Golpe de Mana do personagem; seu ataque é `2 + (índice da classe módulo 3)`. Região, defesa e comportamento individuais não estão implementados.
+O tutorial estático continua usando as seis páginas pré-calculadas e o inimigo Rato de Cinzas. Seu bestiário, mercador, relíquias, qualidades de arma e habilidades são demonstrações estáticas; não alteram inventário nem persistem progresso. Golpe de Mana é a única habilidade acionável no tutorial e exige mana cheia.
 
-O mercador é uma vitrine demonstrativa fixa com quatro ofertas por classe. Não há encontro aleatório, transação, desconto de moedas ou atualização de inventário. As 50 relíquias e 20 qualidades de arma são catálogos, sem compra ou equipamento funcional. A arma-base de cada classe é usada no cálculo de dano do tutorial; não há troca de arma.
+Na campanha experimental, os catálogos são usados para gerar encontros, equipamentos, habilidades e fichas de combate. Os dados mecânicos funcionam, mas conteúdo e comportamento ainda dependem de fórmulas e arquétipos compartilhados, e as regiões são progressão visual, não mapas com regras próprias.
 
-Há 15 modelos genéricos de habilidades e 15 níveis de referência. Eles não representam 15 habilidades funcionais por classe: somente Golpe de Mana é uma ação do tutorial. A vitória exibe XP e recompensa demonstrativos, sem persistência entre páginas.
+## 6. Progressão
 
-## 6. Progressão catalogada
+A curva de XP catalogada é `XP(L) = 5 x (L - 1) x (L + 2)`. Os níveis de referência para habilidades são 1, 2, 4, 6, 8, 10, 13, 16, 20, 24, 28, 32, 36, 40 e 45. Na campanha dinâmica, XP, nível, pontos de atributo e moedas são mantidos apenas durante a sessão do processo.
 
-O tutorial mostra uma recompensa demonstrativa de 20 XP, nível 2 e 2 pontos de atributo. Essa recompensa não é salva nem persiste entre páginas. A curva de XP catalogada é `XP(L) = 5 x (L - 1) x (L + 2)`.
+## 7. Limites de publicação e teste
 
-Os níveis de referência são 1, 2, 4, 6, 8, 10, 13, 16, 20, 24, 28, 32, 36, 40 e 45. A lista contém 15 modelos genéricos de habilidade, não 15 habilidades funcionais por classe. Somente Golpe de Mana funciona no tutorial.
+O tutorial publicado é HTML estático gerado com Python; não contém JavaScript e não executa Python no navegador. GitHub Pages não hospeda o servidor da campanha. As sessões dinâmicas ficam apenas na memória do processo, expiram após 30 minutos de inatividade e são perdidas quando o processo reinicia. A campanha ainda não tem persistência, configuração de produção nem revisão suficiente para hospedagem pública; nenhum servidor dinâmico está publicado.
 
-## 7. Limites estáticos
-
-GitHub Pages não executa Python no navegador e não possui JavaScript neste jogo. Não há save, sorteio real, inventário persistente, cascata física ou campanha infinita. Estados publicados são pré-calculados com Python no build. Golpe de Mana é a única habilidade ligada ao tutorial e precisa ser ativada após carregar 100% de mana.
+A compatibilidade visual foi pensada para HTML e formulários nativos, mas o teste no aparelho-clone/B40 e a validação em Android ainda estão pendentes.

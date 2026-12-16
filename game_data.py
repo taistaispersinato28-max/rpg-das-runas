@@ -279,6 +279,71 @@ SKILL_TEMPLATES = [('Golpe de Mana', 'consome 100% de mana e causa dano mágico'
 
 SKILL_LEVELS = [1, 2, 4, 6, 8, 10, 13, 16, 20, 24, 28, 32, 36, 40, 45]
 
+SKILL_EFFECTS = (
+    ("strike", "causa dano mágico baseado em Inteligência"),
+    ("heavy", "causa dano físico ampliado pela Força"),
+    ("heal", "recupera HP sem ultrapassar o máximo"),
+    ("shield", "cria escudo para a próxima resposta inimiga"),
+    ("focus", "fortalece os próximos ataques"),
+    ("weaken", "reduz o ataque inimigo por alguns turnos"),
+    ("pierce", "causa dano que ignora a defesa inimiga"),
+    ("drain", "causa dano e recupera parte do HP"),
+    ("stun", "impede a próxima resposta inimiga"),
+    ("burst", "causa uma explosão de dano mágico"),
+    ("barrier", "cria escudo e reduz o próximo dano recebido"),
+    ("regenerate", "recupera HP durante os próximos turnos"),
+    ("curse", "reduz a defesa inimiga por alguns turnos"),
+    ("evade", "anula a próxima resposta inimiga"),
+    ("harvest", "aumenta as moedas da próxima vitória"),
+)
+
+STARTER_SKILLS = {
+    "Agricultor": ("Raízes Fortes", "heal"),
+    "Marceneiro": ("Armadilha Mecânica", "stun"),
+    "Ferreiro": ("Golpe da Forja", "heavy"),
+    "Pescador": ("Maré Revigorante", "heal"),
+    "Caçador": ("Flecha de Emboscada", "pierce"),
+    "Guerreiro": ("Golpe Poderoso", "heavy"),
+    "Mago": ("Explosão Arcana", "burst"),
+    "Druida": ("Raízes Vivas", "regenerate"),
+    "Clérigo": ("Prece Restauradora", "heal"),
+    "Bardo": ("Canção de Coragem", "focus"),
+    "Xamã": ("Chamado Ancestral", "barrier"),
+    "Sábio": ("Visão Verdadeira", "curse"),
+}
+
+
+def build_class_skills():
+    skills = []
+    for class_index, character in enumerate(CLASSES):
+        class_name, class_description = character[0], character[1]
+        starter_name, starter_kind = STARTER_SKILLS.get(
+            class_name,
+            (f"Técnica Inicial de {class_name}", SKILL_EFFECTS[class_index % 15][0]),
+        )
+        remaining_kinds = [effect[0] for effect in SKILL_EFFECTS if effect[0] != starter_kind]
+        for skill_index, (template_name, _) in enumerate(SKILL_TEMPLATES):
+            if skill_index == 0:
+                name = starter_name
+                kind = starter_kind
+            else:
+                name = f"{template_name} de {class_name}"
+                kind = remaining_kinds[skill_index - 1]
+            description = dict(SKILL_EFFECTS)[kind]
+            skills.append({
+                "id": f"skill:{class_index}:{skill_index}",
+                "class_index": class_index,
+                "name": name,
+                "description": f'{class_description} Esta técnica {description}.',
+                "level": SKILL_LEVELS[skill_index],
+                "kind": kind,
+                "potency": 1 + skill_index // 5,
+            })
+    return tuple(skills)
+
+
+SKILLS = build_class_skills()
+
 WEAPON_QUALITIES = ['Rústica',
  'Reforçada',
  'Trabalhada',
@@ -352,14 +417,14 @@ RELICS = ['Anel da Brasa',
  'Medalhão do Primeiro Sol']
 
 RELIC_EFFECTS = [
-    {"attack": 1 + index // 24} if index % 8 == 0 else
+    {"attack": 1 + index // 8} if index % 8 == 0 else
     {"hp": 2 + index // 8} if index % 8 == 1 else
-    {"shield": 1 + index // 24} if index % 8 == 2 else
-    {"healing": 1 + index // 24} if index % 8 == 3 else
+    {"shield": 1 + index // 8} if index % 8 == 2 else
+    {"healing": 1 + index // 8} if index % 8 == 3 else
     {"mana": 2 + index // 8} if index % 8 == 4 else
-    {"defense": 1 + index // 24} if index % 8 == 5 else
+    {"defense": 1 + index // 8} if index % 8 == 5 else
     {"coins": 2 + index // 8} if index % 8 == 6 else
-    {"special": 1 + index // 24}
+    {"special": 1 + index // 8}
     for index in range(len(RELICS))
 ]
 
@@ -576,9 +641,69 @@ REGIONS = ['Bosque Antigo',
  'Desfiladeiro Rubro',
  'Planície das Estrelas']
 
-# Fichas parciais do experimento dinâmico; o restante do catálogo não é jogável.
-DYNAMIC_ENCOUNTERS = (
-    {"name": "Rato de Cinzas", "hp": 15, "attack": 2, "xp": 10, "coins": 4},
-    {"name": "Lodo Verde", "hp": 19, "attack": 2, "xp": 12, "coins": 5},
-    {"name": "Morcego do Poço", "hp": 13, "attack": 3, "xp": 12, "coins": 5},
+ENEMY_ABILITIES = (
+    ("none", "Ataque direto", "ataca sem uma técnica especial"),
+    ("ferocity", "Investida", "causa dano adicional no ataque"),
+    ("venom", "Veneno", "causa 2 de dano venenoso após o ataque"),
+    ("drain", "Dreno Rúnico", "reduz a carga de mana"),
+    ("ward", "Recomposição", "recupera parte do HP antes de responder"),
+    ("shatter", "Ruptura", "atravessa parte do escudo"),
+)
+
+
+def _enemy_record(name, index, boss=False):
+    if boss:
+        boss_index = index - len(CREATURES)
+        ability_index = 1 + boss_index % (len(ENEMY_ABILITIES) - 1)
+        level = 3 + boss_index // 8
+        hp = 70 + boss_index * 9
+        attack = 6 + boss_index // 10
+        defense = 1 + boss_index % 5
+        xp = 35 + boss_index * 5
+        coins = 18 + boss_index * 3
+    elif index == 0:
+        ability_index = index
+        level, hp, attack, defense, xp, coins = 1, 15, 2, 0, 10, 4
+    elif index == 1:
+        ability_index = index
+        level, hp, attack, defense, xp, coins = 1, 19, 2, 0, 12, 5
+    elif index == 2:
+        ability_index = index
+        level, hp, attack, defense, xp, coins = 1, 13, 3, 0, 12, 5
+    else:
+        ability_index = 1 + (index - 1) % (len(ENEMY_ABILITIES) - 1)
+        level = 1 + index // 15
+        hp = 16 + index + (index // 10) * 3
+        attack = 2 + index // 30
+        defense = index % 4
+        xp = 10 + index // 2
+        coins = 4 + index // 3
+    ability, ability_name, ability_description = ENEMY_ABILITIES[
+        ability_index % len(ENEMY_ABILITIES)
+    ]
+    region_index = (index - len(CREATURES)) // 8 if boss else index // 15
+    region = REGIONS[region_index % len(REGIONS)]
+    return {
+        "id": f"{'boss' if boss else 'creature'}:{index}",
+        "name": name,
+        "is_boss": boss,
+        "level": level,
+        "region": region,
+        "hp": hp,
+        "attack": attack,
+        "defense": defense,
+        "ability": ability,
+        "ability_name": ability_name,
+        "ability_description": ability_description,
+        "xp": xp,
+        "coins": coins,
+    }
+
+
+DYNAMIC_ENCOUNTERS = tuple(
+    _enemy_record(name, index)
+    for index, name in enumerate(CREATURES)
+) + tuple(
+    _enemy_record(name, len(CREATURES) + index, boss=True)
+    for index, name in enumerate(BOSSES)
 )

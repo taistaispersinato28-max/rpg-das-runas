@@ -1,7 +1,8 @@
 RELATÓRIO DE TESTES — RPG DAS RUNAS
 Data da geração: 16/12/2026
 
-RESULTADO GERAL: TESTES LOCAIS APROVADOS; TESTE NO APARELHO-CLONE E NA URL PÚBLICA PENDENTES
+ESCOPO: ESTE RELATÓRIO DESCREVE O TUTORIAL HTML ESTÁTICO GERADO; A CAMPANHA PYTHON É UM PROTÓTIPO LOCAL SEPARADO.
+RESULTADO GERAL: TESTES DO TUTORIAL ESTÁTICO APROVADOS; TESTE NO APARELHO-CLONE E NA URL PÚBLICA PENDENTES
 
 CONTEÚDO
 - 50 classes.
@@ -61,7 +62,21 @@ TESTES
 - A presença e os cabeçalhos das mídias locais foram conferidos.
 - .nojekyll e manifest.json estão presentes.
 
-LIMITES
+PROTÓTIPO DINÂMICO LOCAL (NÃO INCLUÍDO NO SITE ESTÁTICO)
+- 28 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+  habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
+- O servidor local usa Python e formulários HTML, sem JavaScript no navegador.
+- A campanha inclui 15 habilidades por classe, 20 equipamentos por classe,
+  50 relíquias, inimigos e chefes com fichas geradas a partir de arquétipos.
+- Fichas e habilidades usam regras e modelos compartilhados; não são 1.200 perfis
+  narrativos exclusivos ou 200 comportamentos distintos.
+- As sessões existem apenas na memória do processo, expiram em 30 minutos de
+  inatividade e são perdidas quando o servidor reinicia.
+- A campanha dinâmica não está publicada; GitHub Pages não executa Python.
+- Não houve validação em Android, B40/clone, serviço de hospedagem Python ou URL
+  pública para esta versão.
+
+LIMITES DO TUTORIAL ESTÁTICO
 - A batalha é uma sequência pré-calculada.
 - O único inimigo de combate é o Rato de Cinzas; HP/ataque são valores simplificados do simulador, não fichas de criatura individual.
 - Os outros 149 monstros e todos os 50 chefes são apenas catálogo e não podem ser enfrentados.
