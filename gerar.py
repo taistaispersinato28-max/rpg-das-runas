@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from html import escape
+import os
 from pathlib import Path
 import shutil
 import re
+from urllib.parse import urlsplit
 
 import game_data
 import game_rules
@@ -185,8 +187,30 @@ def ascii_enemy(index: int, name: str) -> str:
     return f"<pre>{art}\n   {escape(name)}</pre>"
 
 
+def game_entry_links() -> str:
+    game_url = os.environ.get("GAME_URL", "").strip()
+    if not game_url:
+        return (
+            '<p><a class="menu" href="classes.html">JOGAR (TUTORIAL ESTÁTICO)</a></p>'
+            '<p>A campanha dinâmica ainda aguarda publicação em um servidor Python.</p>'
+        )
+    parsed = urlsplit(game_url)
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+    ):
+        raise ValueError("GAME_URL deve ser uma URL HTTPS válida, sem credenciais.")
+    return (
+        f'<p><a class="menu" href="{escape(game_url, quote=True)}">'
+        'JOGAR (CAMPANHA DINÂMICA)</a></p>'
+        '<p><a class="menu" href="classes.html">TUTORIAL ESTÁTICO</a></p>'
+    )
+
+
 def build_index() -> None:
-    body = """
+    body = f"""
 <h1 style="text-align:center">RPG DAS RUNAS</h1>
 <p style="text-align:center"><img src="assets/acampamento.gif" width="120" height="160" alt="Acampamento à luz da fogueira"></p>
 <pre>
@@ -194,7 +218,7 @@ def build_index() -> None:
       /|\\
       / \\  JORNADA
 </pre>
-<p><a class="menu" href="classes.html">JOGAR</a></p>
+{game_entry_links()}
 <p><a class="menu" href="configuracoes.html">CONFIGURAÇÕES / MÚSICA</a>
 <a class="menu" href="musica.html">OUVIR A TRILHA</a>
 <a class="menu" href="regras.html">REGRAS OFICIAIS</a>

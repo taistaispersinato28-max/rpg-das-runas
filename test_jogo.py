@@ -1,4 +1,6 @@
 import http.client
+from io import BytesIO
+import os
 import random
 import re
 import threading
@@ -9,6 +11,7 @@ from unittest.mock import patch
 
 import game_data
 import game_rules as rules
+import gerar
 import servidor
 
 
@@ -244,10 +247,226 @@ class ServerTests(unittest.TestCase):
         response = self.conn.getresponse()
         return response.status, response.read().decode()
 
+    def play_rune_match(self, session, token, rune, seed_start):
+        chosen = None
+        for seed in range(seed_start, seed_start + 100):
+            board = rules.make_playable_board(random.Random(seed), with_wildcard=False)
+            for position in range(len(board)):
+                for direction in rules.MOVE_DELTAS:
+                    swapped, groups = rules.attempt_move(board, position, direction)
+                    if groups and any(symbol == rune for symbol, _ in groups):
+                        chosen = board, position, direction
+                        break
+                if chosen:
+                    break
+            if chosen:
+                break
+        self.assertIsNotNone(chosen, f"No legal {rune} move found in 100 generated boards")
+        board, position, direction = chosen
+        session.battle = rules.replace(session.battle, board=board)
+        status, _ = self.post({
+            "action": "select", "position": position,
+            "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
+        status, html = self.post({
+            "action": "move", "direction": direction,
+            "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
+        self.assertIn("Combinação válida", html)
+        return html
+
     def get(self, path):
         self.conn.request("GET", path)
         response = self.conn.getresponse()
         return response.status, response.getheader("Content-Type"), response.read()
+
+    def wsgi_request(self, method, path, data=None):
+        raw = urlencode(data or {}).encode("utf-8")
+        environ = {
+            "REQUEST_METHOD": method,
+            "PATH_INFO": path,
+            "CONTENT_TYPE": "application/x-www-form-urlencoded",
+            "CONTENT_LENGTH": str(len(raw)),
+            "wsgi.input": BytesIO(raw),
+        }
+        response = {}
+
+        def start_response(status, headers):
+            response["status"] = int(status.split(" ", 1)[0])
+            response["headers"] = dict(headers)
+
+        body = b"".join(servidor.application(environ, start_response))
+        return response["status"], response["headers"], body.decode("utf-8")
+
+    def test_static_menu_only_uses_a_configured_https_campaign_url(self):
+        with patch.dict(os.environ, {"GAME_URL": ""}):
+            links = gerar.game_entry_links()
+        self.assertIn("JOGAR (TUTORIAL ESTÁTICO)", links)
+        self.assertIn("aguarda publicação", links)
+
+        with patch.dict(os.environ, {"GAME_URL": "https://game.example/play?a=1&b=2"}):
+            links = gerar.game_entry_links()
+        self.assertIn("JOGAR (CAMPANHA DINÂMICA)", links)
+        self.assertIn("https://game.example/play?a=1&amp;b=2", links)
+        self.assertIn("TUTORIAL ESTÁTICO", links)
+
+        with patch.dict(os.environ, {"GAME_URL": "http://game.example"}):
+            with self.assertRaises(ValueError):
+                gerar.game_entry_links()
+
+    def test_wsgi_app_serves_routes_and_keeps_players_in_separate_sessions(self):
+        status, headers, body = self.wsgi_request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("script-src 'none'", headers["Content-Security-Policy"])
+        self.assertIn('href="/new-game">JOGAR', body)
+        self.assertNotIn("<script", body)
+
+        sessions = []
+        for class_index, points in ((0, 6), (1, 5)):
+            status, _, body = self.wsgi_request("POST", "/", {
+                "action": "start",
+                "class": str(class_index),
+                "FOR": str(points),
+                "AGI": "0",
+                "VIG": "0",
+                "INT": "0",
+                "ESP": "0",
+            })
+            self.assertEqual(status, 200)
+            token = re.search(r'name="token" value="([^"]+)"', body).group(1)
+            sessions.append((token, servidor.SESSIONS[token]))
+
+        (first_token, first), (second_token, second) = sessions
+        self.assertNotEqual(first_token, second_token)
+        self.assertIsNot(first, second)
+        self.assertEqual((first.class_index, second.class_index), (0, 1))
+
+        status, _, _ = self.wsgi_request("POST", "/", {
+            "action": "select", "position": "0",
+            "token": first_token, "revision": "0",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(first.selected, 0)
+        self.assertIsNone(second.selected)
+        self.assertEqual(second.revision, 0)
+
+        status, _, body = self.wsgi_request("GET", "/health")
+        self.assertEqual((status, body), (200, "ok"))
+        status, _, _ = self.wsgi_request("PUT", "/")
+        self.assertEqual(status, 405)
+
+    def test_http_campaign_journey_from_class_creation_to_equipment_and_next_enemy(self):
+        status, _, start = self.get("/new-game")
+        self.assertEqual(status, 200)
+        status, class_page = self.post({"action": "choose", "class": "0"})
+        self.assertEqual(status, 200)
+        self.assertIn("Classe selecionada: Agricultor", class_page)
+        initial_board = rules.make_playable_board(random.Random(180), with_wildcard=False)
+        with patch.object(rules, "make_playable_board", return_value=initial_board):
+            status, html = self.post({
+                "action": "start", "class": "0", "FOR": "6", "AGI": "0",
+                "VIG": "0", "INT": "0", "ESP": "0",
+            })
+        self.assertEqual(status, 200)
+        token = re.search(r'name="token" value="([^"]+)"', html).group(1)
+        session = servidor.SESSIONS[token]
+        session.battle = rules.replace(session.battle, enemy_hp=500, enemy_max=500)
+
+        invalid = next(
+            (position, direction)
+            for position in range(len(initial_board))
+            for direction in rules.MOVE_DELTAS
+            if rules.adjacent_position(position, direction) is not None
+            and not rules.attempt_move(initial_board, position, direction)[1]
+        )
+        status, _ = self.post({
+            "action": "select", "position": invalid[0],
+            "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
+        before_invalid = session.battle
+        status, html = self.post({
+            "action": "move", "direction": invalid[1],
+            "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
+        self.assertIn("Combinação inválida", html)
+        self.assertEqual(session.battle, before_invalid)
+
+        for seed in range(190, 210):
+            if session.battle.mana >= 100:
+                break
+            self.play_rune_match(session, token, "M", seed)
+        self.assertEqual(session.battle.mana, 100)
+        enemy_before_skill = session.battle.enemy_hp
+        status, html = self.post({
+            "action": "skill", "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
+        self.assertIn("Raízes Fortes usada", html)
+        self.assertEqual(session.battle.mana, 0)
+        self.assertEqual(session.battle.enemy_hp, enemy_before_skill)
+
+        session.battle = rules.replace(session.battle, enemy_hp=1, enemy_max=500)
+        session.xp = 10
+        self.play_rune_match(session, token, "A", 220)
+        self.assertEqual(session.battle.enemy_hp, 0)
+        self.assertEqual(session.victories, 1)
+        self.assertEqual(session.level, 2)
+        self.assertEqual(session.attribute_points, 2)
+
+        status, skills = self.post({
+            "action": "skills", "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
+        self.assertIn("Ação Precisa de Agricultor", skills)
+        status, _ = self.post({
+            "action": "return", "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
+
+        session.coins = 200
+        with patch.object(servidor, "RNG", PredictableRng(12, chance=0.1)):
+            status, merchant = self.post({
+                "action": "next", "token": token, "revision": session.revision,
+            })
+        self.assertEqual(status, 200)
+        self.assertIn("Mercador itinerante", merchant)
+        previous_enemy = session.enemy_index
+        session.shop_offers = ("weapon:0:1", "relic:0", "weapon:1:0")
+        status, _ = self.post({
+            "action": "buy", "item": "weapon:0:1",
+            "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
+        self.assertIn("weapon:0:1", session.inventory_weapons)
+        self.assertEqual(self.post({
+            "action": "inventory", "token": token, "revision": session.revision,
+        })[0], 200)
+        old_weapon = session.weapon_id
+        old_attack = servidor.current_values(session)["attack"]
+        status, _ = self.post({
+            "action": "equip_weapon", "item": "weapon:0:1",
+            "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(session.weapon_id, "weapon:0:1")
+        self.assertIn(old_weapon, session.inventory_weapons)
+        self.assertGreater(servidor.current_values(session)["attack"], old_attack)
+        status, _ = self.post({
+            "action": "return", "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
+        with patch.object(servidor, "RNG", PredictableRng(13)):
+            status, next_battle = self.post({
+                "action": "continue", "token": token, "revision": session.revision,
+            })
+        self.assertEqual(status, 200)
+        self.assertIn("Novo encontro", next_battle)
+        self.assertNotEqual(session.enemy_index, previous_enemy)
+        self.assertEqual(session.screen, "battle")
 
     def test_menu_settings_music_and_local_audio_routes(self):
         status, content_type, body = self.get("/")
@@ -326,8 +545,39 @@ class ServerTests(unittest.TestCase):
         self.assertIn("Classe selecionada: Agricultor", html)
         self.assertIn("Enxada de Carvalho", html)
         self.assertIn("FOR (base 6)", html)
-        self.assertIn("Pontos livres: 6", html)
+        self.assertIn("Pontos restantes: 6 de 6", html)
+        self.assertIn('value="FOR:1"', html)
+        self.assertIn('value="FOR:-1" disabled', html)
         self.assertFalse(servidor.SESSIONS)
+
+    def test_initial_attribute_plus_minus_controls_enforce_point_limits(self):
+        status, _ = self.post({"action": "choose", "class": "0"})
+        self.assertEqual(status, 200)
+        distribution = {"FOR": 0, "AGI": 0, "VIG": 0, "INT": 0, "ESP": 0}
+        for points_used in range(1, 7):
+            status, html = self.post({
+                "action": "adjust_initial",
+                "class": "0",
+                **distribution,
+                "change": "FOR:1",
+            })
+            self.assertEqual(status, 200)
+            distribution["FOR"] += 1
+            self.assertIn(f"FOR (base 6): {6 + points_used} (+{points_used})", html)
+        self.assertIn("Pontos restantes: 0 de 6", html)
+        self.assertIn('type="submit">COMEÇAR', html)
+        self.assertEqual(self.post({
+            "action": "adjust_initial", "class": "0", **distribution,
+            "change": "AGI:1",
+        })[0], 400)
+        self.assertEqual(self.post({
+            "action": "adjust_initial", "class": "0",
+            "FOR": "0", "AGI": "0", "VIG": "0", "INT": "0", "ESP": "0",
+            "change": "FOR:-1",
+        })[0], 400)
+        status, _ = self.post({"action": "start", "class": "0", **distribution})
+        self.assertEqual(status, 200)
+        self.assertEqual(len(servidor.SESSIONS), 1)
 
     def test_equipment_and_relic_catalogs_have_live_effects(self):
         self.assertEqual(len(servidor.WEAPONS), 1000)

@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: rpg-das-runas-taistaispersinato28-max
+    runtime: python
+    plan: free
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: python -m servidor
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: HOST
+        value: 0.0.0.0

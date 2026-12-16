@@ -1,18 +1,14 @@
 RPG DAS RUNAS
 
-PUBLICAÇÃO:
-1. Envie todos os arquivos para a raiz do repositório.
-2. Use a branch main.
-3. Configure GitHub Pages em Settings > Pages com a fonte GitHub Actions.
+O tutorial estático do GitHub Pages e a campanha Python são aplicativos distintos.
+O tutorial não usa JavaScript e não salva progresso. Para a campanha dinâmica,
+consulte README.md e use a configuração render.yaml.
 
-TESTE LOCAL:
-python gerar.py
-python verificar.py
+Para testar localmente:
+1. python -m pip install -r requirements.txt
+2. python -m unittest -v test_jogo
+3. python servidor.py
 
-O site final fica em _site/. O jogo publicado não usa Java nem JavaScript.
-
-LIMITES ATUAIS:
-- O bestiário tem 150 criaturas e 50 chefes; somente o Rato de Cinzas luta no tutorial.
-- Mercador, inventário, relíquias, qualidades de armas e demais habilidades são catálogos/demonstrações, não mecânicas persistentes.
-- XP e recompensa de vitória são demonstrativos; o site estático não salva progresso.
-- O navegador do aparelho-clone ainda precisa ser testado no próprio dispositivo.
+A campanha dinâmica ainda depende de autorização para criar o serviço Render e
+de configurar a variável GAME_URL do GitHub Pages. O plano gratuito pode dormir
+após inatividade; partidas em memória se perdem quando o processo reinicia.

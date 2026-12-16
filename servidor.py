@@ -2,7 +2,8 @@
 """Protótipo local de combate com sessão temporária, sem JavaScript."""
 from dataclasses import dataclass, replace
 from html import escape
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler
 import os
 from pathlib import Path
 import random
@@ -273,28 +274,55 @@ def music_page():
     )
 
 
-def class_page(class_index):
+def class_page(class_index, distribution=None):
     if not 0 <= class_index < len(game_data.CLASSES):
         raise ValueError("Classe inválida.")
     name, description, weapon, base, _, _ = game_data.CLASSES[class_index]
     points = gerar.class_points(name)
     stats = ("FOR", "AGI", "VIG", "INT", "ESP")
-    fields = "".join(
-        f'<label>{stat} (base {base[index]}): '
-        f'<input type="number" name="{stat}" value="0" min="0" max="{points}"></label><br>'
+    distribution = distribution or (0, 0, 0, 0, 0)
+    if (
+        len(distribution) != len(stats)
+        or any(not isinstance(value, int) or value < 0 for value in distribution)
+        or sum(distribution) > points
+    ):
+        raise ValueError("Distribuição inicial inválida.")
+    remaining = points - sum(distribution)
+    fields = ""
+    for index, stat in enumerate(stats):
+        controls = "".join(
+            f'<input type="hidden" name="{field}" value="{distribution[field_index]}">'
+            for field_index, field in enumerate(stats)
+        )
+        minus_disabled = " disabled" if distribution[index] == 0 else ""
+        plus_disabled = " disabled" if remaining == 0 else ""
+        fields += (
+            '<form method="post" action="/">'
+            '<input type="hidden" name="action" value="adjust_initial">'
+            f'<input type="hidden" name="class" value="{class_index}">{controls}'
+            f'<label>{stat} (base {base[index]}): {base[index] + distribution[index]} '
+            f'(+{distribution[index]})</label> '
+            f'<button type="submit" name="change" value="{stat}:-1"{minus_disabled}>-</button>'
+            f'<button type="submit" name="change" value="{stat}:1"{plus_disabled}>+</button>'
+            '</form>'
+        )
+    start_fields = "".join(
+        f'<input type="hidden" name="{stat}" value="{distribution[index]}">'
         for index, stat in enumerate(stats)
     )
+    start_disabled = " disabled" if remaining else ""
     starter = SKILLS[f"skill:{class_index}:0"]
     return page(
         f'<h1>Classe selecionada: {escape(name)}</h1>'
         f'<p>{escape(description)}</p>{gerar.ascii_player(class_index, name)}'
         f'<p>Arma inicial: {escape(weapon)}. Habilidade: {escape(starter["name"])}.</p>'
-        f'<p>Pontos livres: {points}.</p>'
-        '<p>Distribua todos os pontos disponíveis e inicie a batalha.</p>'
+        f'<p>Pontos restantes: {remaining} de {points}.</p>'
+        '<p>Distribua os pontos com os controles de mais e menos.</p>'
+        f'{fields}'
         '<form method="post" action="/">'
         '<input type="hidden" name="action" value="start">'
         f'<input type="hidden" name="class" value="{class_index}">'
-        f'{fields}<p><button type="submit">COMEÇAR</button></p></form>'
+        f'{start_fields}<p><button type="submit"{start_disabled}>COMEÇAR</button></p></form>'
         '<p><a href="/">Escolher outra classe</a></p>'
     )
 
@@ -755,6 +783,104 @@ def start_next_battle(session):
     session.shop_offers = ()
 
 
+def get_response(path):
+    if path == "/health":
+        return 200, "ok", "text/plain; charset=utf-8"
+    if path == "/":
+        return 200, menu_page(), "text/html; charset=utf-8"
+    if path == "/new-game":
+        return 200, start_page(), "text/html; charset=utf-8"
+    if path == "/settings":
+        return 200, settings_page(), "text/html; charset=utf-8"
+    if path == "/music":
+        return 200, music_page(), "text/html; charset=utf-8"
+    if path in MEDIA_TYPES:
+        asset_path, content_type = MEDIA_TYPES[path]
+        return 200, (ROOT / asset_path).read_bytes(), content_type
+    return 404, page("<h1>Página não encontrada.</h1>"), "text/html; charset=utf-8"
+
+
+def post_response(path, content_type, content_length, raw):
+    try:
+        length = int(content_length)
+        if not 0 < length <= MAX_BODY or length != len(raw):
+            raise ValueError("Tamanho de pedido inválido.")
+        if content_type.split(";", 1)[0].strip().lower() != "application/x-www-form-urlencoded":
+            raise ValueError("Formato de formulário inválido.")
+        if path != "/":
+            return 404, page("<h1>Página não encontrada.</h1>"), "text/html; charset=utf-8"
+        with STATE_LOCK:
+            return _process_post(raw)
+    except (ValueError, UnicodeDecodeError) as error:
+        return 400, start_page(str(error)), "text/html; charset=utf-8"
+
+
+def _process_post(raw):
+    token = ""
+    session = None
+    try:
+        parsed = parse_qs(raw.decode("utf-8"), keep_blank_values=True, max_num_fields=16)
+        if any(len(values) != 1 for values in parsed.values()):
+            raise ValueError("Campos duplicados.")
+        form = {key: values[0] for key, values in parsed.items()}
+        now = time.monotonic()
+        for expired_token in list(SESSIONS):
+            if now - SESSIONS[expired_token].touched > SESSION_SECONDS:
+                del SESSIONS[expired_token]
+        if form.get("action") == "choose":
+            return 200, class_page(int(form.get("class", "-1"))), "text/html; charset=utf-8"
+        if form.get("action") == "adjust_initial":
+            class_index = int(form.get("class", "-1"))
+            if not 0 <= class_index < len(game_data.CLASSES):
+                raise ValueError("Classe inválida.")
+            class_name = game_data.CLASSES[class_index][0]
+            stats = ("FOR", "AGI", "VIG", "INT", "ESP")
+            distribution = [
+                int(form.get(stat, "-1")) for stat in stats
+            ]
+            points = gerar.class_points(class_name)
+            if any(value < 0 for value in distribution) or sum(distribution) > points:
+                raise ValueError("A distribuição ultrapassa os pontos disponíveis.")
+            change = form.get("change", "").split(":")
+            if len(change) != 2 or change[0] not in stats:
+                raise ValueError("Atributo inválido.")
+            stat_index = stats.index(change[0])
+            delta = int(change[1])
+            if delta not in (-1, 1):
+                raise ValueError("Ajuste inválido.")
+            distribution[stat_index] += delta
+            if distribution[stat_index] < 0 or sum(distribution) > points:
+                raise ValueError("A distribuição ultrapassa os pontos disponíveis.")
+            return (
+                200, class_page(class_index, tuple(distribution)),
+                "text/html; charset=utf-8",
+            )
+        if form.get("action") == "start":
+            if len(SESSIONS) >= MAX_SESSIONS:
+                return 503, start_page("Limite de sessões atingido; tente mais tarde."), "text/html; charset=utf-8"
+            session = new_session(
+                int(form.get("class", "-1")),
+                tuple(int(form.get(name, "-1")) for name in ("FOR", "AGI", "VIG", "INT", "ESP")),
+            )
+            token = secrets.token_urlsafe(32)
+            SESSIONS[token] = session
+        else:
+            token = form.get("token", "")
+            session = SESSIONS.get(token)
+            if session is None:
+                return 410, start_page("A sessão expirou ou não existe."), "text/html; charset=utf-8"
+            if int(form.get("revision", "-1")) != session.revision:
+                return 409, session_page(
+                    token, session, "A partida já mudou. A ação antiga não foi repetida."
+                ), "text/html; charset=utf-8"
+            apply_action(session, form)
+        return 200, session_page(token, session), "text/html; charset=utf-8"
+    except (ValueError, UnicodeDecodeError) as error:
+        if session is not None:
+            return 400, session_page(token, session, str(error)), "text/html; charset=utf-8"
+        return 400, start_page(str(error)), "text/html; charset=utf-8"
+
+
 class Handler(BaseHTTPRequestHandler):
     def respond(self, status, content, content_type="text/html; charset=utf-8"):
         data = content if isinstance(content, bytes) else content.encode("utf-8")
@@ -763,94 +889,80 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", response_csp())
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path == "/health":
-            self.respond(200, "ok")
-            return
-        if self.path == "/":
-            self.respond(200, menu_page())
-            return
-        if self.path == "/new-game":
-            self.respond(200, start_page())
-            return
-        if self.path == "/settings":
-            self.respond(200, settings_page())
-            return
-        if self.path == "/music":
-            self.respond(200, music_page())
-            return
-        if self.path in MEDIA_TYPES:
-            asset_path, content_type = MEDIA_TYPES[self.path]
-            self.respond(200, (ROOT / asset_path).read_bytes(), content_type)
-            return
-        self.respond(404, page("<h1>Página não encontrada.</h1>"))
+        status, content, content_type = get_response(self.path)
+        self.respond(status, content, content_type)
 
     def do_POST(self):
-        with STATE_LOCK:
-            self.handle_post()
-
-    def handle_post(self):
-        if self.path != "/":
-            self.respond(404, page("<h1>Página não encontrada.</h1>"))
-            return
         token = ""
-        session = None
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= MAX_BODY:
-                raise ValueError("Tamanho de pedido inválido.")
-            if self.headers.get_content_type() != "application/x-www-form-urlencoded":
-                raise ValueError("Formato de formulário inválido.")
-            raw = self.rfile.read(length).decode("utf-8")
-            parsed = parse_qs(raw, keep_blank_values=True, max_num_fields=16)
-            if any(len(values) != 1 for values in parsed.values()):
-                raise ValueError("Campos duplicados.")
-            form = {key: values[0] for key, values in parsed.items()}
-            now = time.monotonic()
-            for token in list(SESSIONS):
-                if now - SESSIONS[token].touched > SESSION_SECONDS:
-                    del SESSIONS[token]
-            if form.get("action") == "choose":
-                self.respond(200, class_page(int(form.get("class", "-1"))))
-                return
-            if form.get("action") == "start":
-                if len(SESSIONS) >= MAX_SESSIONS:
-                    self.respond(503, start_page("Limite de sessões atingido; tente mais tarde."))
-                    return
-                session = new_session(
-                    int(form.get("class", "-1")),
-                    tuple(int(form.get(name, "-1")) for name in ("FOR", "AGI", "VIG", "INT", "ESP")),
-                )
-                token = secrets.token_urlsafe(32)
-                SESSIONS[token] = session
-            else:
-                token = form.get("token", "")
-                session = SESSIONS.get(token)
-                if session is None:
-                    self.respond(410, start_page("A sessão expirou ou não existe."))
-                    return
-                if int(form.get("revision", "-1")) != session.revision:
-                    self.respond(409, session_page(
-                        token, session, "A partida já mudou. A ação antiga não foi repetida."
-                    ))
-                    return
-                apply_action(session, form)
-            self.respond(200, session_page(token, session))
-        except (ValueError, UnicodeDecodeError) as error:
-            if session is not None:
-                self.respond(400, session_page(token, session, str(error)))
-            else:
-                self.respond(400, start_page(str(error)))
+            raw = self.rfile.read(length) if 0 < length <= MAX_BODY else b""
+        except ValueError:
+            length = 0
+            raw = b""
+        status, content, content_type = post_response(
+            self.path, self.headers.get("Content-Type", ""),
+            str(length), raw,
+        )
+        self.respond(status, content, content_type)
+
+
+def response_csp():
+    return (
+        "default-src 'self'; script-src 'none'; style-src 'unsafe-inline'; "
+        "img-src 'self' data:; media-src 'self'; form-action 'self'; "
+        "base-uri 'none'; frame-ancestors 'none'"
+    )
+
+
+def application(environ, start_response):
+    method = environ.get("REQUEST_METHOD", "GET").upper()
+    path = environ.get("PATH_INFO", "/")
+    if method == "GET":
+        status, content, content_type = get_response(path)
+    elif method == "POST":
+        content_length = environ.get("CONTENT_LENGTH", "")
+        try:
+            length = int(content_length)
+            raw = environ["wsgi.input"].read(length) if 0 < length <= MAX_BODY else b""
+        except (ValueError, KeyError):
+            content_length = "0"
+            raw = b""
+        status, content, content_type = post_response(
+            path, environ.get("CONTENT_TYPE", ""), content_length, raw,
+        )
+    else:
+        status, content, content_type = (
+            405, page("<h1>Método não permitido.</h1>"), "text/html; charset=utf-8"
+        )
+    data = content if isinstance(content, bytes) else content.encode("utf-8")
+    start_response(
+        f"{status} {HTTPStatus(status).phrase}",
+        [
+            ("Content-Type", content_type),
+            ("Content-Length", str(len(data))),
+            ("Cache-Control", "no-store"),
+            ("Referrer-Policy", "no-referrer"),
+            ("X-Content-Type-Options", "nosniff"),
+            ("Content-Security-Policy", response_csp()),
+        ],
+    )
+    return [data]
 
 
 def main():
+    from waitress import serve
+
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8000"))
-    print(f"RPG das Runas ouvindo em {host}:{port} (Ctrl+C para encerrar)")
-    ThreadingHTTPServer((host, port), Handler).serve_forever()
+    print(f"RPG das Runas ouvindo em {host}:{port}")
+    serve(application, host=host, port=port, threads=8)
 
 
 if __name__ == "__main__":

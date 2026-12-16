@@ -62,17 +62,33 @@ TESTES
 - A presença e os cabeçalhos das mídias locais foram conferidos.
 - .nojekyll e manifest.json estão presentes.
 
-PROTÓTIPO DINÂMICO LOCAL (NÃO INCLUÍDO NO SITE ESTÁTICO)
-- 28 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+PROTÓTIPO DINÂMICO (AINDA NÃO PUBLICADO)
+- 32 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
+- Um teste HTTP integrado percorre criação de classe, movimento inválido, carga e
+  uso de habilidade, vitória, níveis, mercador, compra, equipamento e novo inimigo.
+  Ele usa fixtures determinísticas para o tabuleiro e as ofertas; não substitui
+  o teste na hospedagem pública.
+- A aplicação possui interface WSGI servida por Waitress; o Render Blueprint
+  usa a porta do ambiente e expõe /health.
+- Smoke test local via Waitress: /health e menu responderam HTTP 200; cabeçalhos
+  de segurança foram enviados; formulários HTML funcionaram sem JavaScript.
+- Navegador em 240x320: o menu e o combate mantiveram 240 px de largura; uma
+  troca inválida não alterou HP/tabuleiro e uma troca válida resolveu o combate.
 - O servidor local usa Python e formulários HTML, sem JavaScript no navegador.
-- A campanha inclui 15 habilidades por classe, 20 equipamentos por classe,
-  50 relíquias, inimigos e chefes com fichas geradas a partir de arquétipos.
+- A campanha inclui 15 habilidades por classe, 20 variações de arma/ferramenta
+  por classe, 50 relíquias, inimigos e chefes com fichas geradas por arquétipos.
+- As fichas usam seis comportamentos inimigos: ataque direto e cinco efeitos
+  especiais recorrentes.
 - Fichas e habilidades usam regras e modelos compartilhados; não são 1.200 perfis
   narrativos exclusivos ou 200 comportamentos distintos.
 - As sessões existem apenas na memória do processo, expiram em 30 minutos de
   inatividade e são perdidas quando o servidor reinicia.
-- A campanha dinâmica não está publicada; GitHub Pages não executa Python.
+- O arquivo render.yaml e a configuração de Waitress estão preparados, mas o
+  serviço Render não foi criado porque exige autorização na conta do proprietário.
+- GitHub Pages não executa Python; o menu permanece no tutorial enquanto a
+  variável HTTPS GAME_URL não estiver configurada.
+- O workflow do Pages exige uma ação/aprovação no GitHub Actions nesta sessão.
 - Não houve validação em Android, B40/clone, serviço de hospedagem Python ou URL
   pública para esta versão.
 
