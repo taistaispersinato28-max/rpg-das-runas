@@ -23,15 +23,24 @@ pre{font-family:monospace;font-size:11px;line-height:1;white-space:pre;margin:3p
 .tabuleiro input[type=radio]{display:block;width:13px;height:13px;margin:0 auto 1px}
 .tabuleiro label{display:block;min-height:18px;line-height:1;cursor:pointer}
 .tabuleiro input:focus+label,.tabuleiro input:checked+label{outline:3px solid #fff3a6;background:#30434d}
-.direcoes{display:none;border:1px solid #697386;padding:2px;margin:2px auto;text-align:center;width:100%}
+.direcoes{display:none;border:1px solid #697386;padding:0;margin:1px auto;text-align:center;width:100%}
 .tabuleiro input[type=radio]:checked~.direcoes{display:block}
-.directions-pad{line-height:1}
-.directions-pad a,.directions-pad span{display:inline-block;width:15px;min-width:15px;height:24px;padding:4px 0;margin:0;border:1px solid #697386;text-decoration:none}
+.directions-pad{width:54px;margin:0 auto}
+.direction-row{height:27px;line-height:1;white-space:nowrap}
+.direction-row a,.direction-row span{display:inline-block;height:27px;padding:4px 0;margin:0;border:1px solid #697386;vertical-align:top;line-height:17px;text-decoration:none}
+.direction-row .direction-empty{border:0}
+.vertical-row .direction-empty{width:15px}
+.vertical-row .direction-control{width:24px}
+.horizontal-row .direction-empty{width:8px}
+.horizontal-row .direction-control{width:23px}
+.direction-disabled{color:#7b8490;background:#202833;border-style:dashed}
 .essencial{background:#192430;border:1px solid #697386;font-size:.9em;line-height:1.1;padding:4px;margin:3px 0}
 .atores td{width:50%;padding:2px}
 .legenda{font-size:.8em;margin:3px 0}
 .cenario{width:40px;height:auto;vertical-align:middle}
 .feedback{border:1px solid #84d8cb;padding:5px;margin:4px 0}
+.feedback-invalid{display:none}
+.feedback-invalid:target{display:block}
 .menu{display:block;border:1px solid #697386;border-radius:4px;padding:10px;margin:7px 0;text-align:center;font-weight:bold;text-decoration:none}
 """
 
@@ -42,7 +51,6 @@ POINTS_3 = {"Mago", "Clérigo", "Bardo", "Xamã", "Alquimista", "Ilusionista", "
             "Oráculo", "Assassino", "Sábio"}
 DIRECTION_MARKS = {"up": "^", "down": "v", "left": "&lt;", "right": "&gt;"}
 DIRECTION_NAMES = {"up": "cima", "down": "baixo", "left": "esquerda", "right": "direita"}
-DIRECTION_PAD_ORDER = ("up", "left", "down", "right")
 
 
 def slug(text: str) -> str:
@@ -416,7 +424,6 @@ def build_battles(index: int) -> None:
         stage_files = [initial_file] + [f"{stem}-etapa-{number}.html" for number in range(2, 7)]
         skill_file = f"{stem}-habilidade.html"
         victory_file = f"{stem}-vitoria.html"
-        invalid_file = f"{stem}-movimento-invalido.html"
 
         boards = []
         winning_moves = []
@@ -466,6 +473,9 @@ Escudo {state_before['shield']} | Mana {state_before['mana']}%
 </div>
 <h2>Tabuleiro atual - {stage_index}/6 - {rune}</h2>
 <p>Escolha a peça e a seta.</p>
+<p id="result-invalid" class="feedback feedback-invalid" tabindex="-1">
+<b>COMBINAÇÃO INVÁLIDA.</b> Nenhuma peça foi movida. Escolha outra peça ou tente outra direção.
+</p>
 <table class="tabuleiro"><tbody>
 """
             for row in range(4):
@@ -473,26 +483,36 @@ Escudo {state_before['shield']} | Mana {state_before['mana']}%
                 for col in range(4):
                     pos = row * 4 + col
                     body += f'<td><input type="radio" id="select-{pos}" name="selected-piece" value="{pos}" aria-label="Selecionar runa {board[pos]}, linha {row+1}, coluna {col+1}">'
-                    body += f'<label for="select-{pos}">{board[pos]}</label><div class="direcoes"><div class="directions-pad">'
+                    body += f'<label for="select-{pos}">{board[pos]}</label>'
                     direction_links = {}
                     for direction in game_rules.MOVE_DELTAS:
                         neighbor = game_rules.adjacent_position(pos, direction)
                         if neighbor is None:
-                            continue
-                        _, groups = game_rules.attempt_move(board, pos, direction)
-                        if groups:
-                            destination = skill_file if stage_index == 6 else stage_files[stage_index]
-                            target = destination
+                            direction_links[direction] = (
+                                '<span class="direction-control direction-disabled" '
+                                'aria-hidden="true">-</span>'
+                            )
                         else:
-                            target = f"{invalid_file}#return-stage-{stage_index}"
-                        direction_links[direction] = (
-                            f'<a href="{target}" aria-label="{DIRECTION_NAMES[direction]}">'
-                            f'{DIRECTION_MARKS[direction]}</a>'
-                        )
-                    for pad_index, direction in enumerate(DIRECTION_PAD_ORDER):
-                        if pad_index == 1:
-                            body += "<br>"
-                        body += direction_links.get(direction, '<span aria-hidden="true"></span>')
+                            _, groups = game_rules.attempt_move(board, pos, direction)
+                            if groups:
+                                destination = skill_file if stage_index == 6 else stage_files[stage_index]
+                            else:
+                                destination = f"{stage_files[stage_index - 1]}#result-invalid"
+                            direction_links[direction] = (
+                                f'<a class="direction-control" href="{destination}" '
+                                f'aria-label="{DIRECTION_NAMES[direction]}">'
+                                f'{DIRECTION_MARKS[direction]}</a>'
+                            )
+                    empty_slot = '<span class="direction-empty" aria-hidden="true"></span>'
+                    body += '<div class="direcoes"><div class="directions-pad">'
+                    body += (
+                        f'<div class="direction-row vertical-row">{empty_slot}'
+                        f'{direction_links["up"]}{empty_slot}</div>'
+                        f'<div class="direction-row horizontal-row">'
+                        f'{direction_links["left"]}{empty_slot}{direction_links["right"]}</div>'
+                        f'<div class="direction-row vertical-row">{empty_slot}'
+                        f'{direction_links["down"]}{empty_slot}</div>'
+                    )
                     body += "</div></div></td>"
                 body += "</tr>"
             body += "</tbody></table>"
@@ -525,24 +545,6 @@ Escudo {state_before['shield']} | Mana {state_before['mana']}%
                 ),
             )
 
-        return_links = "".join(
-            f'<p><a id="return-stage-{stage}" href="{filename}">'
-            f'Voltar ao tabuleiro - etapa {stage}/6</a></p>'
-            for stage, filename in enumerate(stage_files, 1)
-        )
-        invalid_body = f"""
-<h1>Movimento inválido</h1>
-<p>A troca foi desfeita. HP, escudo, mana, inimigo e etapa continuam iguais; o inimigo não ataca.</p>
-{return_links}
-"""
-        write(
-            battle_dir / invalid_file,
-            page(
-                f"Movimento inválido - {name}", invalid_body,
-                css_href="../../assets/game.css",
-                favicon_href="../../assets/favicon.svg",
-            ),
-        )
         final_removed = ", ".join(
             f"{cell // 4 + 1}:{cell % 4 + 1}" for cell in winning_moves[-1][3]
         )
@@ -624,7 +626,7 @@ def main() -> int:
         "battles": battle_count,
         "battle_turn_pages": battle_count * len(game_rules.STAGE_RUNES),
         "battle_state_pages": battle_count * (len(game_rules.STAGE_RUNES) + 2),
-        "battle_invalid_feedback_pages": battle_count,
+        "battle_invalid_feedback_targets": battle_count * len(game_rules.STAGE_RUNES),
     }
     import json
     write(SITE / "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))

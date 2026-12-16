@@ -225,29 +225,77 @@ def main() -> int:
                     or f"Inimigo {state_before['enemy_hp']}/{state_before['enemy_max']}" not in text
                 ):
                     fail(f"{current_name} não mostra o estado atual do combate")
+                if (
+                    'id="result-invalid" class="feedback feedback-invalid" tabindex="-1"' not in text
+                    or "COMBINAÇÃO INVÁLIDA." not in text
+                    or "Nenhuma peça foi movida." not in text
+                ):
+                    fail(f"{current_name} não tem feedback acessível de troca inválida")
                 expected_links = 0
                 found_winning_links = 0
                 for position_text, _, _, piece_html in pieces:
                     position = int(position_text)
                     if board[position] not in game_rules.SYMBOLS:
                         fail(f"runa desconhecida em {current_name}, casa {position}")
-                    for direction in game_rules.MOVE_DELTAS:
+                    row_layout = re.findall(
+                        r'<div class="direction-row ([^"]+)">(.*?)</div>',
+                        piece_html,
+                        re.S,
+                    )
+                    if [kind for kind, _ in row_layout] != [
+                        "vertical-row", "horizontal-row", "vertical-row"
+                    ]:
+                        fail(f"{current_name}: compasso inconsistente na casa {position}")
+                    expected_slots = (
+                        ["direction-empty", "direction-control", "direction-empty"],
+                        ["direction-control", "direction-empty", "direction-control"],
+                        ["direction-empty", "direction-control", "direction-empty"],
+                    )
+                    actual_slots = []
+                    for _, markup in row_layout:
+                        classes = re.findall(r'<(?:a|span) class="([^"]+)"', markup)
+                        actual_slots.append([
+                            "direction-control" if item.startswith("direction-control") else item
+                            for item in classes
+                        ])
+                    if actual_slots != list(expected_slots):
+                        fail(f"{current_name}: posições do compasso incorretas na casa {position}")
+                    controls = re.findall(
+                        r'<(a|span) class="(direction-control(?: direction-disabled)?)"'
+                        r'([^>]*)>(.*?)</\1>',
+                        piece_html,
+                        re.S,
+                    )
+                    if len(controls) != 4 or piece_html.count('class="direction-empty"') != 5:
+                        fail(f"{current_name}: controles do compasso incompletos na casa {position}")
+                    control_order = ("up", "left", "right", "down")
+                    for direction, control in zip(control_order, controls):
                         neighbor = game_rules.adjacent_position(position, direction)
-                        link_match = re.search(
-                            rf'<a href="([^"]+)" aria-label="{direction_names[direction]}">'
-                            rf'{re.escape(direction_labels[direction])}</a>',
-                            piece_html,
-                        )
+                        tag, classes, attrs, label = control
                         if neighbor is None:
-                            if link_match:
+                            if (
+                                tag != "span"
+                                or classes != "direction-control direction-disabled"
+                                or label != "-"
+                            ):
                                 fail(f"{current_name}: direção {direction} sai do tabuleiro na casa {position}")
                             continue
                         expected_links += 1
-                        if not link_match:
+                        if (
+                            tag != "a"
+                            or classes != "direction-control"
+                            or f'aria-label="{direction_names[direction]}"' not in attrs
+                            or label != direction_labels[direction]
+                        ):
                             fail(f"{current_name}: direção {direction} ausente na casa {position}")
-                        _, groups_after = game_rules.attempt_move(board, position, direction)
-                        href = link_match.group(1)
+                        moved_board, groups_after = game_rules.attempt_move(board, position, direction)
+                        href_match = re.search(r'href="([^"]+)"', attrs)
+                        if not href_match:
+                            fail(f"{current_name}: link sem destino na direção {direction}")
+                        href = href_match.group(1)
                         if groups_after:
+                            if moved_board == tuple(board):
+                                fail(f"{current_name}: movimento válido não troca o tabuleiro")
                             found_winning_links += 1
                             valid_directed_moves += 1
                             destination = skill_name if stage_index == 6 else filenames[stage_index]
@@ -261,21 +309,12 @@ def main() -> int:
                             if 'class="feedback"' not in target_text or "Combinação válida" not in target_text:
                                 fail(f"resultado não descreve a remoção: {expected_href}")
                         else:
+                            if moved_board != tuple(board):
+                                fail(f"{current_name}: movimento inválido altera o tabuleiro")
                             invalid_directed_moves += 1
-                            expected_href = (
-                                f"{stem}-movimento-invalido.html#return-stage-{stage_index}"
-                            )
+                            expected_href = f"{current_name}#result-invalid"
                             if href != expected_href:
                                 fail(f"{current_name}: movimento inválido aponta para {href}, esperado {expected_href}")
-                            invalid_path = current_path.parent / expected_href.split("#", 1)[0]
-                            if not invalid_path.is_file():
-                                fail(f"página compatível de troca inválida ausente: {expected_href}")
-                            invalid_text = invalid_path.read_text(encoding="utf-8")
-                            if (
-                                "Movimento inválido" not in invalid_text
-                                or f'id="return-stage-{stage_index}" href="{current_name}"' not in invalid_text
-                            ):
-                                fail(f"mensagem ou retorno de troca inválida ausente: {expected_href}")
                 if expected_links != 48 or found_winning_links != 2:
                     fail(f"{current_name} tem direções incorretas ({expected_links}) ou troca vencedora não única")
 
@@ -300,10 +339,12 @@ def main() -> int:
 
     if stage_page_count != expected_battles * 6:
         fail(f"esperadas {expected_battles * 6} páginas de turno, encontradas {stage_page_count}")
-    expected_battle_pages = expected_battles * 9
+    expected_battle_pages = expected_battles * 8
     actual_battle_pages = len(list((SITE / "batalhas").rglob("*.html")))
     if actual_battle_pages != expected_battle_pages:
         fail(f"esperadas {expected_battle_pages} páginas/estados de batalha, encontradas {actual_battle_pages}")
+    if list((SITE / "batalhas").rglob("*-movimento-invalido.html")):
+        fail("páginas antigas de movimento inválido com retornos genéricos não foram removidas")
     if "H" in game_rules.SYMBOLS or game_rules.SYMBOLS != ("A", "D", "V", "M"):
         fail("as runas ativas devem ser A, D, V e M")
 
@@ -316,6 +357,16 @@ def main() -> int:
             moves = game_rules.matching_moves(board)
             if len(moves) != 1:
                 fail(f"tabuleiro não tem exatamente uma troca válida na classe {class_index}, etapa {stage}")
+            for left, right in game_rules.EDGES:
+                direction = "right" if right == left + 1 else "down"
+                reverse = "left" if direction == "right" else "up"
+                forward_result = game_rules.attempt_move(board, left, direction)
+                reverse_result = game_rules.attempt_move(board, right, reverse)
+                if forward_result != reverse_result:
+                    fail(
+                        f"troca equivalente diverge na classe {class_index}, "
+                        f"etapa {stage}, casas {left}/{right}"
+                    )
 
     html_count = 0
     link_count = 0
@@ -440,7 +491,9 @@ def main() -> int:
     if (
         ".tabuleiro input[type=radio]:checked~.direcoes" not in css
         or ".tabuleiro input:focus+label" not in css
-        or ":target" in css
+        or ".feedback-invalid:target" not in css
+        or ".vertical-row .direction-control{width:24px}" not in css
+        or ".horizontal-row .direction-control{width:23px}" not in css
         or "details" in css.lower()
         or "summary" in css.lower()
     ):
@@ -454,9 +507,9 @@ def main() -> int:
     if (
         manifest.get("battle_turn_pages") != 30660
         or manifest.get("battle_state_pages") != 40880
-        or manifest.get("battle_invalid_feedback_pages") != 5110
+        or manifest.get("battle_invalid_feedback_targets") != 30660
     ):
-        fail("manifesto não informa a quantidade correta de estados e retornos de combate")
+        fail("manifesto não informa a quantidade correta de estados e mensagens de retorno")
 
     print("RESULTADO: APROVADO")
     print(f"Classes: {len(game_data.CLASSES)}")
@@ -464,7 +517,8 @@ def main() -> int:
     print(f"Páginas HTML: {html_count}")
     print(f"Links internos auditados: {link_count}")
     print(f"Estados de batalha testados: {stage_page_count} tabuleiros, {valid_directed_moves} movimentos válidos e {invalid_directed_moves} inválidos")
-    print("Seleção: rádio HTML e foco de teclado; resultados sem details ou :target.")
+    print("Seleção: rádio HTML e foco de teclado; feedback inválido no mesmo estado.")
+    print("Setas: compasso ASCII fixo, com vizinhos ausentes desativados.")
     print(f"Criaturas: {len(game_data.CREATURES)} cadastradas, 1 ativa no tutorial; chefes: {len(game_data.BOSSES)} cadastrados, 0 ativos.")
     print("Player de música: loop/controlos nativos, sem autoplay; ficheiros locais presentes.")
     print("Nenhum JavaScript, handler de evento, iframe ou link javascript: encontrado.")

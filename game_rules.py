@@ -102,13 +102,16 @@ def adjacent_position(position: int, direction: str):
 
 
 def attempt_move(board, position: int, direction: str):
-    """Swap exactly one adjacent pair and return its matches, if any."""
+    """Return a swapped board only when the adjacent move creates a match."""
     neighbor = adjacent_position(position, direction)
     if neighbor is None:
         return tuple(board), ()
     swapped = list(board)
     swapped[position], swapped[neighbor] = swapped[neighbor], swapped[position]
-    return tuple(swapped), tuple(match_groups(swapped))
+    groups = tuple(match_groups(swapped))
+    if not groups:
+        return tuple(board), ()
+    return tuple(swapped), groups
 
 
 @lru_cache(maxsize=2048)
