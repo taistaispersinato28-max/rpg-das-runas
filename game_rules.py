@@ -6,7 +6,7 @@ import random
 from functools import lru_cache
 
 SYMBOLS = ("A", "D", "V", "M")
-SPECIAL_RUNE = "★"
+SPECIAL_RUNE = "*"
 STAGE_RUNES = ("A", "D", "V", "M", "M", "M")
 MOVE_DELTAS = {
     "up": (-1, 0),

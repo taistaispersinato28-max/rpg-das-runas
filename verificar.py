@@ -7,6 +7,7 @@ from pathlib import Path
 import json
 import re
 import sys
+import unicodedata
 
 import game_data
 import game_rules
@@ -27,6 +28,7 @@ class AuditParser(HTMLParser):
         self.audio = []
         self.details = 0
         self.summaries = 0
+        self.radio_inputs = []
         self.boards = []
         self._board = None
 
@@ -48,6 +50,8 @@ class AuditParser(HTMLParser):
             self.details += 1
         if tag == "summary":
             self.summaries += 1
+        if tag == "input" and attrs.get("type") == "radio":
+            self.radio_inputs.append(attrs)
         if tag == "table" and "tabuleiro" in attrs.get("class", "").split():
             self._board = {"rows": 0, "cells": 0}
             self.boards.append(self._board)
@@ -75,6 +79,8 @@ def main() -> int:
 
     if len(game_data.CLASSES) != 50:
         fail("devem existir exatamente 50 classes")
+    if any(not item[4].isascii() or not item[4].isalpha() for item in game_data.CLASSES):
+        fail("marcadores das classes devem usar somente letras ASCII")
     for name in (item[0] for item in game_data.CLASSES):
         slug = name.lower()
         for old, new in (("á", "a"), ("à", "a"), ("ã", "a"), ("â", "a"), ("é", "e"),
@@ -88,6 +94,8 @@ def main() -> int:
         fail("devem existir exatamente 150 criaturas")
     if len(game_data.BOSSES) != 50:
         fail("devem existir exatamente 50 chefes")
+    if not game_data.CREATURES or game_data.CREATURES[0] != "Rato de Cinzas":
+        fail("o único inimigo ativo esperado pelo tutorial deve ser o Rato de Cinzas")
     if len(game_data.RELICS) != 50:
         fail("devem existir exatamente 50 relíquias")
     if len(game_data.SKILL_TEMPLATES) != 15:
@@ -129,8 +137,8 @@ def main() -> int:
         fail(f"esperadas 5110 batalhas, encontradas {expected_battles}")
     if game_rules.STAGE_RUNES != ("A", "D", "V", "M", "M", "M"):
         fail("a sequência do tutorial deve ser A, D, V, M, M, M")
-    if game_rules.SPECIAL_RUNE != "★" or game_rules.SPECIAL_RUNE in game_rules.SYMBOLS:
-        fail("a runa especial ★ deve estar catalogada, mas inativa nos tabuleiros")
+    if game_rules.SPECIAL_RUNE != "*" or game_rules.SPECIAL_RUNE in game_rules.SYMBOLS:
+        fail("a runa especial * deve estar catalogada, mas inativa nos tabuleiros")
 
     def slug(text):
         for old, new in (("á", "a"), ("à", "a"), ("ã", "a"), ("â", "a"), ("é", "e"),
@@ -139,7 +147,8 @@ def main() -> int:
             text = text.replace(old, new)
         return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
-    direction_labels = {key: key.upper() for key in game_rules.MOVE_DELTAS}
+    direction_labels = {"up": "^", "down": "v", "left": "&lt;", "right": "&gt;"}
+    direction_names = {"up": "cima", "down": "baixo", "left": "esquerda", "right": "direita"}
     stage_page_count = 0
     valid_directed_moves = 0
     invalid_directed_moves = 0
@@ -168,8 +177,13 @@ def main() -> int:
                     fail(f"{current_name} contém mais de um estado/formação")
                 if any(term in text for term in ("Resultado: vitória", "HP final do inimigo", "Nível 2")):
                     fail(f"{current_name} antecipa a vitória ou recompensa")
-                if parser.details != 16 or parser.summaries != 16:
-                    fail(f"{current_name} não oferece 16 seleções nativas")
+                if (
+                    len(parser.radio_inputs) != 16
+                    or any(item.get("name") != "selected-piece" for item in parser.radio_inputs)
+                    or "<details" in text
+                    or "<summary" in text
+                ):
+                    fail(f"{current_name} não oferece 16 seleções por teclado sem details")
 
                 board, winning_left, winning_right, matched_positions, swapped = game_rules.make_board(
                     rune, class_index * 100 + stage_index
@@ -186,12 +200,17 @@ def main() -> int:
                     fail(f"{current_name} não aplica a cura à runa V")
 
                 pieces = re.findall(
-                    r'<td><details name="selected-piece" id="select-(\d+)">(.*?)</details></td>',
+                    r'<td><input type="radio" id="select-(\d+)" name="selected-piece" '
+                    r'value="\d+" aria-label="[^"]+"><label for="select-(\d+)">'
+                    r'([A-Z])</label><div class="direcoes"><div class="directions-pad">'
+                    r'(.*?)</div></div></td>',
                     text, re.S,
                 )
                 if len(pieces) != 16:
-                    fail(f"{current_name} não possui seleção única por peça")
-                rendered_symbols = re.findall(r"<summary [^>]+>([A-Z])</summary>", text)
+                    fail(f"{current_name} não possui 16 seletores de peça")
+                if any(input_id != label_id for input_id, label_id, _, _ in pieces):
+                    fail(f"{current_name} tem associação incorreta entre seletor e casa")
+                rendered_symbols = [symbol for _, _, symbol, _ in pieces]
                 if tuple(rendered_symbols) != tuple(board):
                     fail(f"{current_name} mostra runas diferentes do estado calculado")
                 state_before = (
@@ -208,50 +227,55 @@ def main() -> int:
                     fail(f"{current_name} não mostra o estado atual do combate")
                 expected_links = 0
                 found_winning_links = 0
-                for position_text, piece_html in pieces:
+                for position_text, _, _, piece_html in pieces:
                     position = int(position_text)
+                    if board[position] not in game_rules.SYMBOLS:
+                        fail(f"runa desconhecida em {current_name}, casa {position}")
                     for direction in game_rules.MOVE_DELTAS:
                         neighbor = game_rules.adjacent_position(position, direction)
+                        link_match = re.search(
+                            rf'<a href="([^"]+)" aria-label="{direction_names[direction]}">'
+                            rf'{re.escape(direction_labels[direction])}</a>',
+                            piece_html,
+                        )
                         if neighbor is None:
+                            if link_match:
+                                fail(f"{current_name}: direção {direction} sai do tabuleiro na casa {position}")
                             continue
                         expected_links += 1
-                        _, groups_after = game_rules.attempt_move(board, position, direction)
-                        link_match = re.search(
-                            rf'href="([^"]+)">{direction_labels[direction]}</a>', piece_html
-                        )
                         if not link_match:
                             fail(f"{current_name}: direção {direction} ausente na casa {position}")
+                        _, groups_after = game_rules.attempt_move(board, position, direction)
                         href = link_match.group(1)
                         if groups_after:
                             found_winning_links += 1
                             valid_directed_moves += 1
-                            if stage_index == 6:
-                                destination = skill_name
-                            else:
-                                destination = filenames[stage_index]
-                            expected_href = f"{destination}#result-valid-{position}-{direction}"
+                            destination = skill_name if stage_index == 6 else filenames[stage_index]
+                            expected_href = destination
                             if href != expected_href:
                                 fail(f"{current_name}: movimento válido aponta para {href}, esperado {expected_href}")
                             target_path = current_path.parent / destination
                             if not target_path.is_file():
                                 fail(f"destino de movimento válido ausente: {destination}")
                             target_text = target_path.read_text(encoding="utf-8")
-                            if f'id="result-valid-{position}-{direction}"' not in target_text:
-                                fail(f"destino não identifica a ação: {expected_href}")
-                            if stage_index < 6 and (
-                                f"As três runas {rune} das casas" not in target_text
-                                and "As runas M das casas" not in target_text
-                            ):
+                            if 'class="feedback"' not in target_text or "Combinação válida" not in target_text:
                                 fail(f"resultado não descreve a remoção: {expected_href}")
                         else:
                             invalid_directed_moves += 1
-                            expected_href = f"#result-invalid-{stage_index}-{position}-{direction}"
+                            expected_href = (
+                                f"{stem}-movimento-invalido.html#return-stage-{stage_index}"
+                            )
                             if href != expected_href:
                                 fail(f"{current_name}: movimento inválido aponta para {href}, esperado {expected_href}")
-                            if f'id="result-invalid-{stage_index}-{position}-{direction}"' not in text:
-                                fail(f"mensagem de troca inválida ausente: {expected_href}")
-                    if board[position] not in game_rules.SYMBOLS:
-                        fail(f"runa desconhecida em {current_name}, casa {position}")
+                            invalid_path = current_path.parent / expected_href.split("#", 1)[0]
+                            if not invalid_path.is_file():
+                                fail(f"página compatível de troca inválida ausente: {expected_href}")
+                            invalid_text = invalid_path.read_text(encoding="utf-8")
+                            if (
+                                "Movimento inválido" not in invalid_text
+                                or f'id="return-stage-{stage_index}" href="{current_name}"' not in invalid_text
+                            ):
+                                fail(f"mensagem ou retorno de troca inválida ausente: {expected_href}")
                 if expected_links != 48 or found_winning_links != 2:
                     fail(f"{current_name} tem direções incorretas ({expected_links}) ou troca vencedora não única")
 
@@ -264,7 +288,7 @@ def main() -> int:
             skill_text = skill_path.read_text(encoding="utf-8")
             if "USAR GOLPE DE MANA" not in skill_text or "Vitória" in skill_text:
                 fail(f"habilidade final não exige ação explícita para {name} {dist}")
-            if not re.search(r"As runas M das casas", skill_text, re.I) or not re.search(
+            if not re.search(r"runas M removidas das casas", skill_text, re.I) or not re.search(
                 r"inimigo causou", skill_text, re.I
             ):
                 fail(f"resultado da última combinação não informa remoção/contra-ataque para {name} {dist}")
@@ -276,7 +300,7 @@ def main() -> int:
 
     if stage_page_count != expected_battles * 6:
         fail(f"esperadas {expected_battles * 6} páginas de turno, encontradas {stage_page_count}")
-    expected_battle_pages = expected_battles * 8
+    expected_battle_pages = expected_battles * 9
     actual_battle_pages = len(list((SITE / "batalhas").rglob("*.html")))
     if actual_battle_pages != expected_battle_pages:
         fail(f"esperadas {expected_battle_pages} páginas/estados de batalha, encontradas {actual_battle_pages}")
@@ -299,6 +323,8 @@ def main() -> int:
     for html_file in SITE.rglob("*.html"):
         html_count += 1
         text = html_file.read_text(encoding="utf-8")
+        if any(ord(char) > 127 and unicodedata.category(char) in {"So", "Sm", "Sk"} for char in text):
+            fail(f"emoji ou pictograma Unicode em {html_file.relative_to(SITE)}")
         parser = AuditParser()
         parser.feed(text)
         if parser.audio:
@@ -341,6 +367,8 @@ def main() -> int:
         if attrs.get("preload") != "none":
             fail(f"player deve evitar pré-carregar áudio: {audio_page.relative_to(SITE)}")
         audio_markup = audio_page.read_text(encoding="utf-8")
+        if 'href="assets/tema-rpg.mp3"' not in audio_markup:
+            fail(f"link direto para MP3 ausente em {audio_page.relative_to(SITE)}")
         if not re.search(
             r'<source src="assets/tema-rpg\.mp3" type="audio/mpeg">\s*'
             r'<source src="assets/tema-rpg\.wav" type="audio/wav">',
@@ -350,6 +378,50 @@ def main() -> int:
 
     if not (SITE / "musica.html").is_file():
         fail("página musica.html ausente")
+    bestiary = (SITE / "criaturas.html").read_text(encoding="utf-8")
+    creature_entries = re.findall(r"<p><b>\d{3}\.", bestiary)
+    boss_entries = re.findall(r"<p><b>\d{2}\.", bestiary)
+    if len(creature_entries) != 150 or len(boss_entries) != 50:
+        fail("bestário não contém 150 criaturas e 50 chefes")
+    if (
+        "Somente catálogo; ainda não participa de combates." not in bestiary
+        or "Somente catálogo; ainda não pode ser enfrentado." not in bestiary
+        or "Participa do tutorial" not in bestiary
+        or "ataque aprox." in bestiary
+    ):
+        fail("o bestiário confunde entradas de catálogo com atributos/encontros implementados")
+    if len(list((SITE / "mercadores").glob("*.html"))) != 50:
+        fail("devem existir vitrines demonstrativas para as 50 classes")
+    if len(list((SITE / "inventarios").glob("*.html"))) != 50:
+        fail("devem existir páginas demonstrativas de inventário para as 50 classes")
+    relic_catalog = (SITE / "reliquias.html").read_text(encoding="utf-8")
+    if "seus efeitos não alteram o combate atual" not in relic_catalog or "Efeito previsto:" in relic_catalog:
+        fail("o catálogo de relíquias declara efeitos não implementados")
+    for merchant_path in (SITE / "mercadores").glob("*.html"):
+        merchant_text = merchant_path.read_text(encoding="utf-8")
+        if (
+            len(re.findall(r"<b>Oferta \d+:", merchant_text)) != 4
+            or "não é encontro aleatório" not in merchant_text
+            or "Não há compra" not in merchant_text
+        ):
+            fail(f"vitrine de mercador não documenta suas limitações: {merchant_path.name}")
+    for inventory_path in (SITE / "inventarios").glob("*.html"):
+        inventory_text = inventory_path.read_text(encoding="utf-8")
+        if (
+            "Trocar ou equipar itens não está implementado." not in inventory_text
+            or "Compra, equipamento e efeitos não estão implementados." not in inventory_text
+        ):
+            fail(f"inventário declara incorretamente funcionalidades ativas: {inventory_path.name}")
+    official_rules = (SITE / "regras.html").read_text(encoding="utf-8").lower()
+    for required_status in (
+        "149 monstros e os 50 chefes não têm combate implementado",
+        "não há encontro aleatório",
+        "não alteram a batalha",
+        "somente golpe de mana é acionável",
+        "não persistem entre páginas",
+    ):
+        if required_status not in official_rules:
+            fail(f"limitação de mecânica não está visível nas regras: {required_status}")
     if "H" in game_rules.SYMBOLS or "V" not in game_rules.STAGE_RUNES:
         fail("cura deve usar V e a runa H não pode estar ativa")
 
@@ -361,8 +433,18 @@ def main() -> int:
     }
     for relative, header in media.items():
         path = SITE / relative
-        if not path.is_file() or not path.read_bytes().startswith(header):
+        if not path.is_file() or path.stat().st_size == 0 or not path.read_bytes().startswith(header):
             fail(f"mídia ausente ou inválida: {relative}")
+
+    css = (SITE / "assets" / "game.css").read_text(encoding="utf-8")
+    if (
+        ".tabuleiro input[type=radio]:checked~.direcoes" not in css
+        or ".tabuleiro input:focus+label" not in css
+        or ":target" in css
+        or "details" in css.lower()
+        or "summary" in css.lower()
+    ):
+        fail("seleção por teclado, foco visível ou CSS legado está incorreto")
 
     if not (SITE / ".nojekyll").is_file():
         fail("arquivo .nojekyll ausente")
@@ -372,8 +454,9 @@ def main() -> int:
     if (
         manifest.get("battle_turn_pages") != 30660
         or manifest.get("battle_state_pages") != 40880
+        or manifest.get("battle_invalid_feedback_pages") != 5110
     ):
-        fail("manifesto não informa a quantidade correta de estados de combate")
+        fail("manifesto não informa a quantidade correta de estados e retornos de combate")
 
     print("RESULTADO: APROVADO")
     print(f"Classes: {len(game_data.CLASSES)}")
@@ -381,6 +464,8 @@ def main() -> int:
     print(f"Páginas HTML: {html_count}")
     print(f"Links internos auditados: {link_count}")
     print(f"Estados de batalha testados: {stage_page_count} tabuleiros, {valid_directed_moves} movimentos válidos e {invalid_directed_moves} inválidos")
+    print("Seleção: rádio HTML e foco de teclado; resultados sem details ou :target.")
+    print(f"Criaturas: {len(game_data.CREATURES)} cadastradas, 1 ativa no tutorial; chefes: {len(game_data.BOSSES)} cadastrados, 0 ativos.")
     print("Player de música: loop/controlos nativos, sem autoplay; ficheiros locais presentes.")
     print("Nenhum JavaScript, handler de evento, iframe ou link javascript: encontrado.")
     return 0

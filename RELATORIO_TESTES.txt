@@ -1,25 +1,29 @@
 RELATÓRIO DE TESTES — RPG DAS RUNAS
 Data da geração: 16/12/2026
 
-RESULTADO GERAL: APROVADO
+RESULTADO GERAL: TESTES LOCAIS APROVADOS; TESTE NO APARELHO-CLONE PENDENTE
 
 CONTEÚDO
 - 50 classes.
 - 5.110 combinações classe/distribuição de atributos.
 - 40.880 páginas/estados de batalha (6 turnos, habilidade e vitória por combinação).
-- 51.175 páginas HTML no total.
-- 150 criaturas.
-- 50 chefes.
+- 5.110 páginas estáticas compartilhadas de retorno para movimentos inválidos.
+- 56.285 páginas HTML no total.
+- 150 criaturas cadastradas: 1 participa do tutorial (Rato de Cinzas), 149 são catálogo.
+- 50 chefes cadastrados; 0 possuem combate implementado.
 - 50 relíquias.
-- 15 habilidades por classe.
-- 20 equipamentos por classe.
-- Mercador demonstrativo para as 50 classes.
+- 15 modelos genéricos de habilidade (somente Golpe de Mana é acionável no tutorial).
+- 20 qualidades de arma cadastradas; a arma-base da classe é usada no cálculo, sem troca funcional.
+- Mercador demonstrativo para as 50 classes; sem encontro aleatório ou transação.
+- 50 relíquias catalogadas; nenhuma equipável nem aplicada ao combate.
 - Arquivos de áudio MP3 e WAV.
 - GIF e PNG locais do acampamento.
 - Páginas individuais de confirmação das 50 classes.
 - Bonecos ASCII distintos por tipo de classe e inimigo.
-- Interface responsiva para telas pequenas.
+- Interface conferida em viewport de 240x320 pixels.
 - Estados de combate separados por turno e ação explícita de Golpe de Mana.
+- Seleção de casas por rádio HTML nativo, com foco visível e sem `<details>` ou CSS `:target`.
+- Setas ASCII compactas, com legenda em português.
 - Player de áudio nativo com `loop`, sem autoplay.
 
 TESTES
@@ -32,26 +36,43 @@ TESTES
 - Cada batalha mostra somente um tabuleiro por página.
 - Links de seleção/direção são testados contra posição, vizinhança e resultado do Match-3.
 - Verificados 61.320 links vencedores e 1.410.360 links de movimentos inválidos.
-- Auditoria de 1.767.361 links/recursos locais no HTML gerado.
+- Auditoria de 1.808.243 links/recursos locais no HTML gerado.
 - Trocas inválidas não alteram HP, escudo, mana ou HP do inimigo.
+- Cada movimento inválido abre uma página simples; o fragmento HTML leva ao link correto para retornar ao mesmo turno.
+- O tamanho total gerado é aproximadamente 464 MB, incluindo páginas de retorno acessíveis sem `:target`.
 - A vitória fica em página separada após o uso explícito da habilidade.
-- Teste de navegador: movimento inválido manteve HP/turno; movimento válido levou só ao estágio seguinte.
+- Teste de navegador por teclado: Tab percorreu navegação e casas; setas selecionaram uma casa; Tab/Enter acionaram movimento inválido.
+- Teste de navegador: retorno de movimento inválido mostrou a mensagem, manteve o turno e levou ao link correspondente.
+- Teste de navegador: movimento válido avançou um estágio, com o resultado visível sem depender de fragmento/CSS `:target`.
+- Em 240x320, largura de documento e viewport ficaram em 240 px; o tabuleiro 4x4 coube na tela sem rolagem horizontal.
+- O tabuleiro ficou inteiramente visível antes de abrir os controles; o foco da casa selecionada recebeu contorno de alto contraste.
+- Desenhos, marcadores de classe e controles foram verificados sem pictogramas Unicode.
 - Teste de navegador: mana chegou a 100%, Golpe de Mana foi acionado e a vitória/recompensa apareceu somente depois.
-- Player de música: reprodução, pausa/retomada e loop testados no navegador; faixa de 14 segundos reiniciou ao final.
-- Os controles do player não iniciam áudio automaticamente; MP3/WAV respondem HTTP 200 na prévia.
+- Player de música: controles, `loop`, `preload="none"` e ausência de autoplay conferidos; a faixa de 14 segundos reiniciou durante a reprodução local.
+- MP3 e WAV locais responderam HTTP 200; o MP3 foi servido como `audio/mpeg` pela prévia local.
+- O acesso ao domínio público falhou por DNS neste ambiente; o MIME do GitHub Pages não pôde ser confirmado nesta execução.
 - Favicon local adicionado após detectar e corrigir uma solicitação 404 no navegador.
-- Seleção exclusiva de runas, interface a 390 px sem rolagem horizontal e console limpo verificadas no navegador.
+- Seleção exclusiva por rádio e console limpo verificados no navegador.
 - Página de música e caminhos do player/arquivos locais conferidos.
 - Todas as páginas foram analisadas contra JavaScript, handlers onclick/onload,
-  iframe e URLs javascript:.
+  iframe e protocolos JavaScript.
 - Todos os links internos e fragmentos foram auditados.
 - A presença e os cabeçalhos das mídias locais foram conferidos.
 - .nojekyll e manifest.json estão presentes.
 
 LIMITES
 - A batalha é uma sequência pré-calculada.
+- O único inimigo de combate é o Rato de Cinzas; HP/ataque são valores simplificados do simulador, não fichas de criatura individual.
+- Os outros 149 monstros e todos os 50 chefes são apenas catálogo e não podem ser enfrentados.
+- As vitrines de mercador são quatro ofertas determinísticas por classe, sem compra ou alteração de moedas/inventário.
+- Somente a arma-base da classe afeta o cálculo de dano; as qualidades listadas e relíquias não são equipáveis.
+- Existem 15 modelos genéricos de habilidade, não 15 habilidades ativas por classe; apenas Golpe de Mana funciona no tutorial.
 - Cada um dos seis tabuleiros tem apenas uma troca vencedora; as peças não são sorteadas em tempo real.
-- A runa ★ permanece planejada e não é usada no combate ativo.
+- A runa * permanece planejada e não é usada no combate ativo.
 - Não há save, sorteio real, persistência de inventário ou campanha infinita.
+- XP e recompensa de vitória são demonstrativos e não persistem.
 - As habilidades além de Golpe de Mana permanecem catalogadas.
 - Cascatas, runas especiais e tabuleiros maiores permanecem planejados.
+- Não foi possível testar no aparelho-clone nem em seu navegador antigo; a compatibilidade precisa ser confirmada no dispositivo real.
+- A exibição das setas selecionadas depende do seletor CSS `:checked`; navegadores antigos sem esse suporte ainda precisam ser avaliados.
+- O navegador de teste confirmou a execução e o loop do MP3, mas a audição percebida pelo usuário e o MIME do Pages dependem de validação externa/dispositivo.

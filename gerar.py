@@ -14,19 +14,25 @@ ROOT = Path(__file__).resolve().parent
 SITE = ROOT / "_site"
 CSS_TEXT = """
 *{box-sizing:border-box}
-body{background:#0d1420;color:#efe7c8;font-family:Georgia,"Times New Roman",serif;margin:0 auto;max-width:760px;padding:12px;line-height:1.35}
-a{color:#84d8cb}a:visited{color:#c4a8df}a:focus,a:hover{color:#fff3a6}
+body{background:#0d1420;color:#efe7c8;font-family:Arial,Tahoma,sans-serif;margin:0 auto;max-width:760px;padding:8px;line-height:1.2}
+a{color:#84d8cb}a:visited{color:#c4a8df}a:focus,a:hover{color:#fff3a6;outline:3px solid #fff3a6;outline-offset:1px}
+h1{font-size:1.3em;margin:4px 0}h2{font-size:1.05em;margin:4px 0}p{margin:4px 0}
 table{border-collapse:collapse;width:100%}th,td{border:1px solid #697386;padding:7px;text-align:center}
-pre{overflow-wrap:anywhere;white-space:pre-wrap;margin:8px 0}hr{border:0;border-top:1px solid #697386}
-.tabuleiro{table-layout:fixed}.tabuleiro td{font-size:1.55em;width:25%;height:54px;padding:2px}
-.tabuleiro details{text-align:center}.tabuleiro summary{list-style:none;cursor:pointer;min-height:44px;padding:11px 0}
-.tabuleiro summary::-webkit-details-marker{display:none}
-.essencial{background:#192430;border:1px solid #697386;padding:10px;margin:10px 0}
+pre{font-family:monospace;font-size:11px;line-height:1;white-space:pre;margin:3px 0}hr{border:0;border-top:1px solid #697386}
+.tabuleiro{table-layout:fixed}.tabuleiro td{font-size:1.1em;width:25%;height:34px;padding:1px;vertical-align:top}
+.tabuleiro input[type=radio]{display:block;width:13px;height:13px;margin:0 auto 1px}
+.tabuleiro label{display:block;min-height:18px;line-height:1;cursor:pointer}
+.tabuleiro input:focus+label,.tabuleiro input:checked+label{outline:3px solid #fff3a6;background:#30434d}
+.direcoes{display:none;border:1px solid #697386;padding:2px;margin:2px auto;text-align:center;width:100%}
+.tabuleiro input[type=radio]:checked~.direcoes{display:block}
+.directions-pad{line-height:1}
+.directions-pad a,.directions-pad span{display:inline-block;width:15px;min-width:15px;height:24px;padding:4px 0;margin:0;border:1px solid #697386;text-decoration:none}
+.essencial{background:#192430;border:1px solid #697386;font-size:.9em;line-height:1.1;padding:4px;margin:3px 0}
+.atores td{width:50%;padding:2px}
+.legenda{font-size:.8em;margin:3px 0}
+.cenario{width:40px;height:auto;vertical-align:middle}
+.feedback{border:1px solid #84d8cb;padding:5px;margin:4px 0}
 .menu{display:block;border:1px solid #697386;border-radius:4px;padding:10px;margin:7px 0;text-align:center;font-weight:bold;text-decoration:none}
-.direcoes{border:1px solid #697386;padding:8px;margin:8px 0;text-align:center}
-.direcoes a{display:inline-block;min-width:70px;padding:9px 5px;margin:3px;border:1px solid #697386;text-decoration:none}
-.move-result{display:none}.move-result:target{display:block}
-@media(max-width:420px){body{padding:8px}.tabuleiro td{height:48px}.direcoes a{min-width:62px}}
 """
 
 POINTS_6 = {"Agricultor", "Herbalista", "Coletor", "Pastor", "Comerciante", "Lenhador"}
@@ -34,6 +40,9 @@ POINTS_4 = {"Caçador", "Guerreiro", "Escudeiro", "Arqueiro", "Lanceiro", "Espad
             "Duelista", "Guardião", "Cavaleiro", "Bárbaro", "Monge", "Druida", "Vigia", "Paladino"}
 POINTS_3 = {"Mago", "Clérigo", "Bardo", "Xamã", "Alquimista", "Ilusionista", "Runista",
             "Oráculo", "Assassino", "Sábio"}
+DIRECTION_MARKS = {"up": "^", "down": "v", "left": "&lt;", "right": "&gt;"}
+DIRECTION_NAMES = {"up": "cima", "down": "baixo", "left": "esquerda", "right": "direita"}
+DIRECTION_PAD_ORDER = ("up", "left", "down", "right")
 
 
 def slug(text: str) -> str:
@@ -150,7 +159,7 @@ def ascii_player(index: int, name: str) -> str:
 
 
 def _gear_mark(index: int) -> str:
-    marks = ("#", "+", "◆", "⚙")
+    marks = ("#", "+", "*", "@")
     return marks[index % len(marks)]
 
 
@@ -193,70 +202,89 @@ def build_index() -> None:
 def build_auxiliary() -> None:
     write(SITE / "configuracoes.html", page("Configurações", """
 <h1>Configurações</h1>
-<p><a href="index.html">← Menu principal</a></p>
+<p><a href="index.html">Menu principal</a></p>
 <h2>Música</h2>
 <p>Inicie, pause e ajuste o volume pelos controles nativos. A trilha repete enquanto esta página permanecer aberta.</p>
-<p><audio controls loop preload="none" style="width:100%"><source src="assets/tema-rpg.mp3" type="audio/mpeg"><source src="assets/tema-rpg.wav" type="audio/wav">Seu navegador não oferece suporte ao player de áudio.</audio></p>
+<p><audio controls loop preload="none" style="width:100%"><source src="assets/tema-rpg.mp3" type="audio/mpeg"><source src="assets/tema-rpg.wav" type="audio/wav">Player indisponível. <a href="assets/tema-rpg.mp3">Abrir arquivo MP3</a>.</audio></p>
 <p><a href="index.html">Voltar ao jogo</a></p>
 <p>Sem JavaScript, a reprodução para ao navegar para outra página. Não há reprodução automática.</p>
 """))
 
     write(SITE / "musica.html", page("Música", """
 <h1>Trilha do RPG das Runas</h1>
-<p><a href="index.html">← Menu principal</a> | <a href="classes.html">Voltar à aventura</a></p>
+<p><a href="index.html">Menu principal</a> | <a href="classes.html">Voltar à aventura</a></p>
 <p>Use o player para iniciar ou pausar a música. A trilha instrumental reinicia automaticamente ao terminar.</p>
-<p><audio controls loop preload="none" style="width:100%"><source src="assets/tema-rpg.mp3" type="audio/mpeg"><source src="assets/tema-rpg.wav" type="audio/wav">Seu navegador não oferece suporte ao player de áudio.</audio></p>
+<p><audio controls loop preload="none" style="width:100%"><source src="assets/tema-rpg.mp3" type="audio/mpeg"><source src="assets/tema-rpg.wav" type="audio/wav">Player indisponível. <a href="assets/tema-rpg.mp3">Abrir arquivo MP3</a>.</audio></p>
 <p>Arquivos locais: <a href="assets/tema-rpg.mp3">MP3</a> e <a href="assets/tema-rpg.wav">WAV alternativo</a>.</p>
 <p>A reprodução não começa sozinha e pode parar quando você abrir outra página, pois o jogo é estático e não usa JavaScript.</p>
 """))
 
     write(SITE / "regras.html", page("Regras oficiais", """
 <h1>Regras oficiais — RPG das Runas</h1>
-<p><a href="index.html">← Menu principal</a> | <a href="classes.html">Escolher classe</a></p>
+<p><a href="index.html">Menu principal</a> | <a href="classes.html">Escolher classe</a></p>
 <h2>1. Criação e atributos</h2>
 <p>O nome do personagem é o nome da classe. Distribua todos os pontos iniciais antes de começar. FOR aumenta dano; AGI reduz contra-ataques; VIG aumenta HP e escudo; INT aumenta dano mágico; ESP aumenta cura.</p>
 <h2>2. Fórmulas exatas</h2>
 <ul>
-<li>HP máximo = 12 + (2 × VIG).</li>
+<li>HP máximo = 12 + (2 x VIG).</li>
 <li>Poder da arma inicial = 1 + (FOR-base // 4).</li>
 <li>Dano A = 2 + (FOR // 4) + poder da arma.</li>
 <li>Escudo D = 2 + (VIG // 3).</li>
 <li>Cura V = 2 + (ESP // 3).</li>
 <li>Mana M = +34 pontos por trio, limitada a 100%.</li>
 <li>Golpe de Mana = dano A + 1 + (INT // 5).</li>
-<li>Dano bruto = máximo entre 1 e (ataque inimigo − AGI // 7).</li>
+<li>Dano bruto = máximo entre 1 e (ataque inimigo - AGI // 7).</li>
 </ul>
 <h2>3. Tabuleiro Match-3</h2>
-<p>O tabuleiro 4×4 contém A, D, V e M. Selecione uma peça e uma direção adjacente: CIMA, BAIXO, ESQUERDA ou DIREITA. A troca só é válida se criar uma linha horizontal ou vertical com pelo menos três runas iguais. Troca inválida não consome turno nem causa contra-ataque.</p>
+<p>O tabuleiro 4x4 contém A, D, V e M. Selecione uma peça e uma direção adjacente: use ^, v, &lt; ou &gt;. A troca só é válida se criar uma linha horizontal ou vertical com pelo menos três runas iguais. Troca inválida não consome turno nem causa contra-ataque.</p>
 <h2>4. Ordem de resolução</h2>
 <ol><li>Trocar duas peças vizinhas.</li><li>Verificar combinações horizontais e verticais.</li><li>Aplicar D, V, M e A, nesta ordem.</li><li>Inimigo contra-ataca se continuar vivo.</li><li>Se jogador e inimigo chegam a zero, o jogador perde.</li></ol>
 <h2>5. Tutorial e limites</h2>
-<p>O tutorial tem seis tabuleiros independentes, um por página: A, D, V, M, M e M. Cada tabuleiro tem uma única troca vencedora preparada; movimentos inválidos retornam ao estado atual sem penalidade. Depois do último trio, Golpe de Mana é uma ação explícita. A runa ★ está planejada, mas não aparece no combate ativo. Somente Golpe de Mana está ligado ao tutorial; HTML estático não conserva progresso nem sorteia em tempo real.</p>
+<p>O tutorial tem seis tabuleiros independentes, um por página: A, D, V, M, M e M. Cada tabuleiro tem uma única troca vencedora preparada; movimentos inválidos retornam ao estado atual sem penalidade. Depois do último trio, Golpe de Mana é uma ação explícita. A runa * está planejada, mas não aparece no combate ativo. Somente Golpe de Mana está ligado ao tutorial; HTML estático não conserva progresso nem sorteia em tempo real.</p>
+<h2>6. Conteúdo ativo e catálogos</h2>
+<p>Há 150 nomes de criaturas e 50 nomes de chefes no bestiário. Somente o Rato de Cinzas participa do tutorial; os outros 149 monstros e os 50 chefes não têm combate implementado. O Rato não tem ficha individual: seu HP inicial é o dano A mais o dano de Golpe de Mana do personagem; seu ataque é 2 mais o índice da classe módulo 3. Região, defesa e comportamento individuais não estão implementados.</p>
+<p>O mercador é uma vitrine demonstrativa com quatro ofertas fixas por classe. Não há encontro aleatório, compra, desconto de moedas ou inventário persistente. As 50 relíquias e 20 qualidades de arma são catálogos; não podem ser equipadas e não alteram a batalha. A arma-base de cada classe, porém, participa do cálculo de dano do tutorial.</p>
+<p>Existem 15 modelos genéricos de habilidade e uma lista de níveis de referência; isso não corresponde a 15 habilidades funcionais por classe. No combate tutorial, somente Golpe de Mana é acionável. XP e recompensa da vitória são demonstrativos e não persistem entre páginas.</p>
 """))
 
 
 def build_catalogs() -> None:
-    body = "<h1>Bestiário</h1><p><a href=\"index.html\">← Menu principal</a></p><h2>Criaturas</h2>"
+    body = (
+        "<h1>Bestiário</h1><p><a href=\"index.html\">Menu principal</a></p>"
+        "<p>Este bestiário é um catálogo. Somente o Rato de Cinzas participa do tutorial; "
+        "as outras criaturas e todos os chefes ainda não possuem combates implementados.</p>"
+        "<h2>Criaturas</h2>"
+    )
     for i, name in enumerate(game_data.CREATURES, 1):
-        region = game_data.REGIONS[(i - 1) % len(game_data.REGIONS)]
-        body += f"<p><b>{i:03}. {escape(name)}</b><br>{ascii_enemy(i, name)}Região: {escape(region)}; ataque ≈ {2 + i % 6}; força de referência.</p>"
+        if i == 1:
+            status = (
+                "Participa do tutorial sem ficha individual: HP inicial = dano A + Golpe de Mana; "
+                "ataque = 2 + índice da classe módulo 3. Região, defesa e comportamento não estão implementados."
+            )
+        else:
+            status = "Somente catálogo; ainda não participa de combates."
+        body += f"<p><b>{i:03}. {escape(name)}</b><br>{ascii_enemy(i, name)}{status}</p>"
     body += "<h2>Chefes</h2>"
     for i, name in enumerate(game_data.BOSSES, 1):
-        region = game_data.REGIONS[(i - 1) % len(game_data.REGIONS)]
-        body += f"<p><b>{i:02}. {escape(name)}</b><br>{ascii_enemy(151 + i, name)}Região: {escape(region)}; chefe de marco de dificuldade.</p>"
+        body += (
+            f"<p><b>{i:02}. {escape(name)}</b><br>{ascii_enemy(151 + i, name)}"
+            "Somente catálogo; ainda não pode ser enfrentado.</p>"
+        )
     write(SITE / "criaturas.html", page("Bestiário", body))
 
-    body = "<h1>Relíquias especiais</h1><p><a href=\"index.html\">← Menu principal</a></p><p>Universal: qualquer classe pode possuir uma relíquia equipada.</p>"
+    body = (
+        "<h1>Relíquias especiais</h1><p><a href=\"index.html\">Menu principal</a></p>"
+        "<p>Catálogo planejado. Nenhuma relíquia pode ser comprada ou equipada; "
+        "seus efeitos não alteram o combate atual.</p>"
+    )
     for i, name in enumerate(game_data.RELICS, 1):
-        effect = ("reduz em 1 o próximo dano recebido" if i % 6 == 0 else
-                  f"aumenta {('FOR','AGI','VIG','INT','ESP')[(i-1)%5]} em 1 ponto")
-        body += f"<p><b>{i:02}. {escape(name)}</b><br>Efeito previsto: {effect}.<br>Tipo: universal.</p>"
+        body += f"<p><b>{i:02}. {escape(name)}</b><br>Relíquia cadastrada; efeito ainda não implementado.</p>"
     write(SITE / "reliquias.html", page("Relíquias", body))
 
 
 def build_classes_and_fiches() -> None:
     (SITE / "classes").mkdir(exist_ok=True)
-    body = "<h1>Escolha sua classe</h1><p><a href=\"index.html\">← Menu principal</a></p><hr>"
+    body = "<h1>Escolha sua classe</h1><p><a href=\"index.html\">Menu principal</a></p><hr>"
     for index, (name, description, weapon, base, symbol, faction) in enumerate(game_data.CLASSES):
         points = class_points(name)
         name_slug = slug(name)
@@ -273,11 +301,13 @@ def build_classes_and_fiches() -> None:
         skill_name = class_skill_name(index)
         confirm_body = f"""
 <h1>Classe selecionada: {escape(name)}</h1>
-<p><a href="../classes.html">← Outra classe</a></p>
+<p><a href="../classes.html">Outra classe</a></p>
 {ascii_player(index, name)}
 <div class="essencial">
 <p><b>{escape(description)}</b></p>
-<p><b>Pontos iniciais:</b> {points}<br><b>Equipamento inicial:</b> {escape(weapon)}<br><b>Habilidade inicial:</b> {escape(skill_name)}</p>
+<p><b>Pontos iniciais:</b> {points}<br><b>Arma-base:</b> {escape(weapon)}<br>
+<b>Habilidade cadastrada:</b> {escape(skill_name)}<br>
+<b>Habilidade usada no tutorial:</b> Golpe de Mana</p>
 </div>
 <p><b>A classe está definida para esta aventura.</b><br>Ela não poderá ser trocada depois desta confirmação.</p>
 <p><a class="menu" href="../fichas/{name_slug}/d-0-0-0-0-0.html">CONFIRMAR CLASSE</a></p>
@@ -294,7 +324,7 @@ def build_classes_and_fiches() -> None:
             stat_names = ("FOR", "AGI", "VIG", "INT", "ESP")
             dist_body = f"""
 <h1>{escape(name)}</h1>
-<p><a href="../../classes.html">← Escolher outra classe</a></p>
+<p><a href="../../classes.html">Escolher outra classe</a></p>
 {ascii_player(index, name)}
 <p>{escape(description)}</p>
 <div class="essencial">
@@ -311,7 +341,7 @@ def build_classes_and_fiches() -> None:
                     dist_body += f"<a href=\"d-{targets_plus[0]}-{targets_plus[1]}-{targets_plus[2]}-{targets_plus[3]}-{targets_plus[4]}.html\">+</a> "
                 if dist[i] > 0:
                     targets_minus[i] -= 1
-                    dist_body += f"<a href=\"d-{targets_minus[0]}-{targets_minus[1]}-{targets_minus[2]}-{targets_minus[3]}-{targets_minus[4]}.html\">−</a>"
+                    dist_body += f"<a href=\"d-{targets_minus[0]}-{targets_minus[1]}-{targets_minus[2]}-{targets_minus[3]}-{targets_minus[4]}.html\">-</a>"
                 dist_body += "</td></tr>"
             dist_body += "</table></div>"
             dist_body += f"<p>HP máximo: {values['hp_max']} | Ataque: {values['attack']} | Escudo: {values['shield_power']} | Cura: {values['healing']} | Golpe de Mana: {values['special_damage']}</p>"
@@ -333,12 +363,17 @@ def build_classes_and_fiches() -> None:
 def build_inventory(index: int) -> None:
     name, description, weapon, base, symbol, faction = game_data.CLASSES[index]
     name_slug = slug(name)
-    body = f"<h1>Inventário — {escape(name)}</h1><p><a href=\"../fichas/{name_slug}/d-{game_rules.stat_anchor([0,0,0,0,0])[3:] if False else '0-0-0-0-0'}.html\">← Voltar à ficha</a></p>"
-    body += f"{ascii_player(index, name)}<h2>Arma inicial</h2><p><b>{escape(weapon)}</b><br>Equipada nesta demonstração.</p><h2>Armas da própria classe</h2>"
+    body = f"<h1>Inventário - {escape(name)}</h1><p><a href=\"../fichas/{name_slug}/d-{game_rules.stat_anchor([0,0,0,0,0])[3:] if False else '0-0-0-0-0'}.html\">Voltar à ficha</a></p>"
+    body += (
+        f"{ascii_player(index, name)}<p>Esta página é um catálogo demonstrativo, não um inventário persistente.</p>"
+        f"<h2>Arma-base do tutorial</h2><p><b>{escape(weapon)}</b><br>"
+        "O cálculo do tutorial usa o poder da arma-base da classe. Trocar ou equipar itens não está implementado.</p>"
+        "<h2>Qualidades de arma cadastradas</h2>"
+    )
     for i, quality in enumerate(game_data.WEAPON_QUALITIES, 1):
         item = f"{weapon} {quality}"
-        body += f"<p><b>{escape(item)}</b><br>Nível de qualidade {i}: demonstração de troca. Na batalha pré-gerada continua valendo a arma inicial.</p>"
-    body += "<h2>Relíquia especial</h2><p>Nenhuma equipada nesta demonstração. A próxima relíquia substitui a anterior no único espaço especial.</p>"
+        body += f"<p><b>{escape(item)}</b><br>Qualidade cadastrada ({i}/20); não equipável e sem efeito no combate.</p>"
+    body += "<h2>Relíquias</h2><p>Nenhuma relíquia equipada. Compra, equipamento e efeitos não estão implementados.</p>"
     write(
         SITE / "inventarios" / f"{name_slug}.html",
         page("Inventário", body, favicon_href="../assets/favicon.svg"),
@@ -348,7 +383,7 @@ def build_inventory(index: int) -> None:
 def build_merchant(index: int) -> None:
     name, description, weapon, base, symbol, faction = game_data.CLASSES[index]
     name_slug = slug(name)
-    body = f"<h1>Mercador — {escape(name)}</h1><p><a href=\"../fichas/{name_slug}/d-0-0-0-0-0.html\">← Voltar à ficha</a></p><pre>     O\n    /|\\\n    / \\   [ MERCADOR ]</pre><p>Oferta demonstrativa por classe. Nenhuma compra é persistida.</p>"
+    body = f"<h1>Mercador - {escape(name)}</h1><p><a href=\"../fichas/{name_slug}/d-0-0-0-0-0.html\">Voltar à ficha</a></p><pre>     O\n    /|\\\n    / \\   [ MERCADOR ]</pre><p>Vitrine demonstrativa fixa para esta classe; não é encontro aleatório nem aparece por sorteio após a vitória. As quatro ofertas são pré-geradas. Não há compra, desconto de moedas ou alteração de inventário.</p>"
     for i in range(4):
         if i < 2:
             relic_index = (index * 4 + i) % len(game_data.RELICS)
@@ -362,7 +397,7 @@ def build_merchant(index: int) -> None:
             item = other_weapon
             kind = f"Arma da classe {other_name}"
             price = 25 + i * 10
-        body += f"<p><b>Oferta {i+1}: {escape(item)}</b><br>{escape(kind)} | Preço: {price} moedas<br>Estado: demonstração, sem alteração de saldo.</p>"
+        body += f"<p><b>Oferta {i+1}: {escape(item)}</b><br>{escape(kind)} | Preço ilustrativo: {price} moedas<br>Catálogo; sem transação ou alteração de saldo.</p>"
     write(
         SITE / "mercadores" / f"{name_slug}.html",
         page("Mercador", body, favicon_href="../assets/favicon.svg"),
@@ -381,6 +416,7 @@ def build_battles(index: int) -> None:
         stage_files = [initial_file] + [f"{stem}-etapa-{number}.html" for number in range(2, 7)]
         skill_file = f"{stem}-habilidade.html"
         victory_file = f"{stem}-vitoria.html"
+        invalid_file = f"{stem}-movimento-invalido.html"
 
         boards = []
         winning_moves = []
@@ -407,140 +443,131 @@ def build_battles(index: int) -> None:
             incoming_results = ""
             if stage_index > 1:
                 previous_winner = winning_moves[stage_index - 2]
-                previous_positions = (previous_winner[0], previous_winner[1])
-                direction_by_delta = {delta: key for key, delta in game_rules.MOVE_DELTAS.items()}
-                for source in previous_positions:
-                    neighbor = previous_positions[1] if source == previous_positions[0] else previous_positions[0]
-                    source_row, source_col = divmod(source, 4)
-                    neighbor_row, neighbor_col = divmod(neighbor, 4)
-                    direction = direction_by_delta[(neighbor_row - source_row, neighbor_col - source_col)]
-                    anchor = f"result-valid-{source}-{direction}"
-                    removed = ", ".join(
-                        f"{cell // 4 + 1}:{cell % 4 + 1}" for cell in previous_winner[3]
-                    )
-                    incoming_results += (
-                        f'<p class="move-result" id="{anchor}"><b>Combinação válida!</b> '
-                        f'As três runas {game_rules.STAGE_RUNES[stage_index-2]} das casas {removed} '
-                        f'foram removidas. {escape(simulation["states"][stage_index-2]["effect"])} '
-                        f'O inimigo causou {simulation["states"][stage_index-2]["enemy_damage"]} '
-                        'de dano; este é o novo turno.</p>'
-                    )
+                removed = ", ".join(
+                    f"{cell // 4 + 1}:{cell % 4 + 1}" for cell in previous_winner[3]
+                )
+                incoming_results = (
+                    '<p class="feedback"><b>Combinação válida.</b> '
+                    f'Runas {game_rules.STAGE_RUNES[stage_index-2]} removidas das casas {removed}. '
+                    f'{escape(simulation["states"][stage_index-2]["effect"])} '
+                    f'O inimigo causou {simulation["states"][stage_index-2]["enemy_damage"]} '
+                    'de dano.</p>'
+                )
 
             body = f"""
-<h1>Combate — {escape(name)}</h1>
-<p><a href="../../fichas/{name_slug}/{initial_file}">← Ficha</a> |
+<h1>Combate - {escape(name)}</h1>
+<p><a href="../../fichas/{name_slug}/{initial_file}">Ficha</a> |
 <a href="../../classes.html">Nova partida</a> |
-<a href="../../musica.html">♫ Música</a></p>
+<a href="../../musica.html">Música</a></p>
 <div class="essencial">
-<b>Rato de Cinzas</b> — HP {state_before['enemy_hp']}/{state_before['enemy_max']}<br>
-<b>{escape(name)}</b> — HP {state_before['hp']}/{state_before['hp_max']} |
-Escudo {state_before['shield']} | Mana {state_before['mana']}%<br>
-Arma: {escape(weapon)} | Dano A: {values['attack']} | Habilidade: Golpe de Mana
+<b>Rato de Cinzas</b> HP {state_before['enemy_hp']}/{state_before['enemy_max']}<br>
+HP {state_before['hp']}/{state_before['hp_max']} |
+Escudo {state_before['shield']} | Mana {state_before['mana']}%
 </div>
-<table><tr><td>{ascii_player(index, name)}<b>{escape(name)}</b></td>
-<td>{ascii_enemy(index, "Rato de Cinzas")}<b>Rato de Cinzas</b></td></tr></table>
-<p><b>Cenário:</b> Bosque próximo ao acampamento.<br>
-<img src="../../assets/acampamento.png" width="120" height="160" alt="Acampamento estático na floresta"></p>
-{incoming_results}
-<h2>Tabuleiro atual — etapa {stage_index}/6 — runa {rune}</h2>
-<p>Toque uma peça para selecioná-la. Depois escolha uma direção vizinha.</p>
+<h2>Tabuleiro atual - {stage_index}/6 - {rune}</h2>
+<p>Escolha a peça e a seta.</p>
 <table class="tabuleiro"><tbody>
 """
             for row in range(4):
                 body += "<tr>"
                 for col in range(4):
                     pos = row * 4 + col
-                    body += (
-                        f'<td><details name="selected-piece" id="select-{pos}">'
-                        f'<summary aria-label="Selecionar {board[pos]}, linha {row+1}, coluna {col+1}">{board[pos]}</summary>'
-                        f'<b>Selecionada: {board[pos]} — linha {row+1}, coluna {col+1}</b>'
-                        '<div class="direcoes">'
-                    )
+                    body += f'<td><input type="radio" id="select-{pos}" name="selected-piece" value="{pos}" aria-label="Selecionar runa {board[pos]}, linha {row+1}, coluna {col+1}">'
+                    body += f'<label for="select-{pos}">{board[pos]}</label><div class="direcoes"><div class="directions-pad">'
+                    direction_links = {}
                     for direction in game_rules.MOVE_DELTAS:
                         neighbor = game_rules.adjacent_position(pos, direction)
                         if neighbor is None:
                             continue
-                        swapped_board, groups = game_rules.attempt_move(board, pos, direction)
-                        is_match = bool(groups)
-                        if is_match:
+                        _, groups = game_rules.attempt_move(board, pos, direction)
+                        if groups:
                             destination = skill_file if stage_index == 6 else stage_files[stage_index]
-                            result_anchor = f"result-valid-{pos}-{direction}"
-                            target = f"{destination}#{result_anchor}"
+                            target = destination
                         else:
-                            result_anchor = f"result-invalid-{stage_index}-{pos}-{direction}"
-                            target = f"#{result_anchor}"
-                        label = direction.upper()
-                        body += f'<a href="{target}">{label}</a>'
-                    body += '</div></details></td>'
+                            target = f"{invalid_file}#return-stage-{stage_index}"
+                        direction_links[direction] = (
+                            f'<a href="{target}" aria-label="{DIRECTION_NAMES[direction]}">'
+                            f'{DIRECTION_MARKS[direction]}</a>'
+                        )
+                    for pad_index, direction in enumerate(DIRECTION_PAD_ORDER):
+                        if pad_index == 1:
+                            body += "<br>"
+                        body += direction_links.get(direction, '<span aria-hidden="true"></span>')
+                    body += "</div></div></td>"
                 body += "</tr>"
             body += "</tbody></table>"
+            body += (
+                "<p class=\"legenda\">^ cima | v baixo | &lt; esquerda | &gt; direita</p>"
+            )
             body += (
                 f"<p><b>Estado deste turno:</b> HP {state_before['hp']}/{state_before['hp_max']} | "
                 f"Escudo {state_before['shield']} | Mana {state_before['mana']}% | "
                 f"Inimigo {state_before['enemy_hp']}/{state_before['enemy_max']}</p>"
             )
+            body += incoming_results
             body += (
-                "<p>Esta edição usa estados pré-calculados: cada tabuleiro possui uma troca vencedora. "
-                "Trocas inválidas retornam aqui sem consumir turno.</p>"
+                f'<p>Arma: {escape(weapon)} | Dano A: {values["attack"]} | '
+                'Habilidade: Golpe de Mana</p>'
             )
-
-            for pos in range(16):
-                for direction in game_rules.MOVE_DELTAS:
-                    neighbor = game_rules.adjacent_position(pos, direction)
-                    if neighbor is None:
-                        continue
-                    _, groups = game_rules.attempt_move(board, pos, direction)
-                    if groups:
-                        continue
-                    anchor = f"result-invalid-{stage_index}-{pos}-{direction}"
-                    body += (
-                        f'<p class="move-result" id="{anchor}">Movimento inválido: sem trio; '
-                        'turno e estado mantidos, inimigo não ataca.</p>'
-                    )
+            body += (
+                f'<table class="atores"><tr><td>{ascii_player(index, name)}</td>'
+                f'<td>{ascii_enemy(index, "Rato de Cinzas")}</td></tr></table>'
+            )
+            body += (
+                '<p><img class="cenario" src="../../assets/acampamento.png" width="36" '
+                'alt="Acampamento no bosque"> Bosque próximo ao acampamento.</p>'
+            )
             write(
                 battle_dir / stage_files[stage_index - 1],
                 page(
-                    f"Combate — {name}", body, css_href="../../assets/game.css",
+                    f"Combate - {name}", body, css_href="../../assets/game.css",
                     favicon_href="../../assets/favicon.svg",
                 ),
             )
 
+        return_links = "".join(
+            f'<p><a id="return-stage-{stage}" href="{filename}">'
+            f'Voltar ao tabuleiro - etapa {stage}/6</a></p>'
+            for stage, filename in enumerate(stage_files, 1)
+        )
+        invalid_body = f"""
+<h1>Movimento inválido</h1>
+<p>A troca foi desfeita. HP, escudo, mana, inimigo e etapa continuam iguais; o inimigo não ataca.</p>
+{return_links}
+"""
+        write(
+            battle_dir / invalid_file,
+            page(
+                f"Movimento inválido - {name}", invalid_body,
+                css_href="../../assets/game.css",
+                favicon_href="../../assets/favicon.svg",
+            ),
+        )
+        final_removed = ", ".join(
+            f"{cell // 4 + 1}:{cell % 4 + 1}" for cell in winning_moves[-1][3]
+        )
+        final_state = simulation["states"][-1]
         skill_body = f"""
-<h1>Habilidade pronta — {escape(name)}</h1>
-<p><a href="{stage_files[-1]}">← Voltar ao último tabuleiro</a> |
-<a href="../../musica.html">♫ Música</a></p>
+<h1>Habilidade pronta - {escape(name)}</h1>
+<p><a href="{stage_files[-1]}">Voltar ao último tabuleiro</a> |
+<a href="../../musica.html">Música</a></p>
 <div class="essencial">
 <b>Mana:</b> {simulation['states'][-1]['mana']}% |
 <b>HP:</b> {simulation['hp_after_tutorial']}/{values['hp_max']} |
 <b>Escudo:</b> {simulation['shield_after_tutorial']}<br>
 <b>Rato de Cinzas:</b> {simulation['states'][-1]['enemy_hp']}/{simulation['enemy_initial']} HP
 </div>
+<p class="feedback">Combinação válida: runas M removidas das casas {final_removed}. {escape(final_state["effect"])} O inimigo causou {final_state["enemy_damage"]} de dano.</p>
 <h2>Golpe de Mana</h2>
 <p>A habilidade está carregada. Dano calculado: {simulation['final_damage']}.</p>
 <p>Selecione a habilidade para concluir o combate:</p>
 <p><a class="menu" href="{victory_file}">USAR GOLPE DE MANA</a></p>
-<p>O inimigo só é derrotado depois desta ação.</p>
+<p>O Rato de Cinzas só é derrotado depois desta ação. A vitória e a recompensa são demonstrativas; o progresso não é salvo.</p>
 """
-        final_removed = ", ".join(
-            f"{cell // 4 + 1}:{cell % 4 + 1}" for cell in winning_moves[-1][3]
-        )
-        for source in (winning_moves[-1][0], winning_moves[-1][1]):
-            neighbor = winning_moves[-1][1] if source == winning_moves[-1][0] else winning_moves[-1][0]
-            row, col = divmod(source, 4)
-            nrow, ncol = divmod(neighbor, 4)
-            delta = (nrow - row, ncol - col)
-            direction = next(key for key, value in game_rules.MOVE_DELTAS.items() if value == delta)
-            skill_body += (
-                f'<p class="move-result" id="result-valid-{source}-{direction}">'
-                f'Combinação válida: as runas M das casas {final_removed} foram removidas. '
-                f'{escape(simulation["states"][-1]["effect"])} '
-                f'O inimigo causou {simulation["states"][-1]["enemy_damage"]} de dano. '
-                'Golpe de Mana está pronto.</p>'
-            )
         write(
             battle_dir / skill_file,
             page(
-                f"Habilidade — {name}", skill_body, css_href="../../assets/game.css",
+                f"Habilidade - {name}", skill_body, css_href="../../assets/game.css",
                 favicon_href="../../assets/favicon.svg",
             ),
         )
@@ -569,7 +596,7 @@ Recompensa demonstrativa: 20 XP | Nível 2 | 2 pontos de atributo.</p>
 
 
 def build_merchant_index() -> None:
-    body = "<h1>Mercador</h1><p><a href=\"index.html\">← Menu principal</a></p><p>Escolha a vitrine de uma classe.</p>"
+    body = "<h1>Mercador</h1><p><a href=\"index.html\">Menu principal</a></p><p>Escolha a vitrine de uma classe.</p>"
     for name, description, weapon, base, symbol, faction in game_data.CLASSES:
         body += f'<p><a href="mercadores/{slug(name)}.html">{escape(name)}</a></p>'
     write(SITE / "mercador.html", page("Mercador", body))
@@ -597,6 +624,7 @@ def main() -> int:
         "battles": battle_count,
         "battle_turn_pages": battle_count * len(game_rules.STAGE_RUNES),
         "battle_state_pages": battle_count * (len(game_rules.STAGE_RUNES) + 2),
+        "battle_invalid_feedback_pages": battle_count,
     }
     import json
     write(SITE / "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))

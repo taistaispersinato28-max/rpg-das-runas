@@ -9,4 +9,10 @@ TESTE LOCAL:
 python gerar.py
 python verificar.py
 
-O site final fica em _site/. O jogo publicado não usa JavaScript.
+O site final fica em _site/. O jogo publicado não usa Java nem JavaScript.
+
+LIMITES ATUAIS:
+- O bestiário tem 150 criaturas e 50 chefes; somente o Rato de Cinzas luta no tutorial.
+- Mercador, inventário, relíquias, qualidades de armas e demais habilidades são catálogos/demonstrações, não mecânicas persistentes.
+- XP e recompensa de vitória são demonstrativos; o site estático não salva progresso.
+- O navegador do aparelho-clone ainda precisa ser testado no próprio dispositivo.
