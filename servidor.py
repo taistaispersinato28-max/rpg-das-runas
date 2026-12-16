@@ -4,9 +4,11 @@ from dataclasses import dataclass, replace
 from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
+import logging
 import os
 from pathlib import Path
 import random
+import re
 import secrets
 import threading
 import time
@@ -28,6 +30,39 @@ MEDIA_TYPES = {
     "/assets/tema-rpg.wav": ("assets/tema-rpg.wav", "audio/wav"),
     "/assets/acampamento.gif": ("assets/acampamento.gif", "image/gif"),
     "/assets/acampamento.png": ("assets/acampamento.png", "image/png"),
+}
+LOGGER = logging.getLogger(__name__)
+STATS = ("FOR", "AGI", "VIG", "INT", "ESP")
+LEGACY_FIELDS = {
+    "choose": ({"class"}, set()),
+    "adjust_initial": ({"class", *STATS, "change"}, set()),
+    "start": ({"class", *STATS}, set()),
+    "select": ({"token", "revision", "position"}, set()),
+    "move": ({"token", "revision", "direction"}, {"wildcard_choice"}),
+    "skill": ({"token", "revision"}, set()),
+    "inventory": ({"token", "revision"}, set()),
+    "return": ({"token", "revision"}, set()),
+    "skills": ({"token", "revision"}, set()),
+    "equip_skill": ({"token", "revision", "skill"}, set()),
+    "buy": ({"token", "revision", "item"}, set()),
+    "equip_weapon": ({"token", "revision", "item"}, set()),
+    "equip_relic": ({"token", "revision", "item"}, set()),
+    "allocate": ({"token", "revision", "stat"}, set()),
+    "next": ({"token", "revision"}, set()),
+    "continue": ({"token", "revision"}, set()),
+}
+LEGACY_VALUE_PATTERNS = {
+    "class": r"[0-9]{1,3}",
+    **{stat: r"-?[0-9]{1,3}" for stat in STATS},
+    "change": r"(?:FOR|AGI|VIG|INT|ESP):(?:-1|1)",
+    "token": r"[A-Za-z0-9_-]{43}",
+    "revision": r"[0-9]{1,20}",
+    "position": r"[0-9]{1,2}",
+    "direction": r"(?:up|down|left|right)",
+    "wildcard_choice": r"[ADVM]",
+    "item": r"(?:weapon:[0-9]{1,3}:[0-9]{1,3}|relic:[0-9]{1,3})",
+    "skill": r"skill:[0-9]{1,3}:[0-9]{1,3}",
+    "stat": r"[0-4]",
 }
 
 
@@ -293,7 +328,7 @@ def music_page():
     )
 
 
-def class_page(class_index, distribution=None):
+def class_page(class_index, distribution=None, message=""):
     if not 0 <= class_index < len(game_data.CLASSES):
         raise ValueError("Classe inválida.")
     name, description, weapon, base, _, _ = game_data.CLASSES[class_index]
@@ -331,8 +366,10 @@ def class_page(class_index, distribution=None):
     )
     start_disabled = " disabled" if remaining else ""
     starter = SKILLS[f"skill:{class_index}:0"]
+    notice = f'<p class="notice">{escape(message)}</p>' if message else ""
     return page(
         f'<h1>Classe selecionada: {escape(name)}</h1>'
+        f'{notice}'
         f'<p>{escape(description)}</p>{gerar.ascii_player(class_index, name)}'
         f'<p>Arma inicial: {escape(weapon)}. Habilidade: {escape(starter["name"])}.</p>'
         f'<p>Pontos restantes: {remaining} de {points}.</p>'
@@ -853,29 +890,70 @@ def get_response(path):
     return 404, page("<h1>Página não encontrada.</h1>"), "text/html; charset=utf-8"
 
 
+def parse_form(raw, legacy=False):
+    if legacy and (
+        not re.fullmatch(rb"[A-Za-z0-9._~%+&=-]+", raw)
+        or re.search(rb"%(?![0-9A-Fa-f]{2})", raw)
+    ):
+        raise ValueError("Formato de envio não reconhecido.")
+    try:
+        parsed = parse_qs(
+            raw.decode("utf-8"), keep_blank_values=True, max_num_fields=16,
+            strict_parsing=legacy, errors="strict",
+        )
+    except (ValueError, UnicodeDecodeError) as error:
+        raise ValueError("Formulário incompleto ou com formato inválido.") from error
+    if any(len(values) != 1 for values in parsed.values()):
+        raise ValueError("Campos duplicados.")
+    return {key: values[0] for key, values in parsed.items()}
+
+
+def validate_legacy_form(form):
+    fields = LEGACY_FIELDS.get(form.get("action"))
+    if fields is None:
+        raise ValueError("Formulário incompleto ou ação não permitida.")
+    required, optional = fields
+    supplied = set(form) - {"action"}
+    if not required <= supplied or supplied - required - optional:
+        raise ValueError("Formulário incompleto ou com campos não permitidos.")
+    for key in supplied:
+        if not re.fullmatch(LEGACY_VALUE_PATTERNS[key], form[key], flags=re.ASCII):
+            raise ValueError("Formulário contém valores inválidos.")
+
+
 def post_response(path, content_type, content_length, raw):
     try:
         length = int(content_length)
         if not 0 < length <= MAX_BODY or length != len(raw):
             raise ValueError("Tamanho de pedido inválido.")
-        if content_type.split(";", 1)[0].strip().lower() != "application/x-www-form-urlencoded":
-            raise ValueError("Formato de formulário inválido.")
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        if media_type != "application/x-www-form-urlencoded":
+            logged_type = (
+                media_type if re.fullmatch(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+", media_type)
+                else "(ausente ou inválido)"
+            )
+            LOGGER.warning(
+                "Formulário legado ou não reconhecido: POST %s Content-Type=%s",
+                "/" if path == "/" else "(outra rota)", logged_type[:100],
+            )
+        if media_type not in ("application/x-www-form-urlencoded", "", "text/plain"):
+            raise ValueError("Formato de envio não reconhecido.")
         if path != "/":
             return 404, page("<h1>Página não encontrada.</h1>"), "text/html; charset=utf-8"
+        legacy = media_type != "application/x-www-form-urlencoded"
+        form = parse_form(raw, legacy=legacy)
         with STATE_LOCK:
-            return _process_post(raw)
-    except (ValueError, UnicodeDecodeError) as error:
+            return _process_post(form, legacy)
+    except ValueError as error:
         return 400, start_page(str(error)), "text/html; charset=utf-8"
 
 
-def _process_post(raw):
+def _process_post(form, legacy=False):
     token = ""
     session = None
     try:
-        parsed = parse_qs(raw.decode("utf-8"), keep_blank_values=True, max_num_fields=16)
-        if any(len(values) != 1 for values in parsed.values()):
-            raise ValueError("Campos duplicados.")
-        form = {key: values[0] for key, values in parsed.items()}
+        if legacy:
+            validate_legacy_form(form)
         now = time.monotonic()
         for expired_token in list(SESSIONS):
             if now - SESSIONS[expired_token].touched > SESSION_SECONDS:
@@ -929,9 +1007,26 @@ def _process_post(raw):
             apply_action(session, form)
         return 200, session_page(token, session), "text/html; charset=utf-8"
     except (ValueError, UnicodeDecodeError) as error:
+        message = str(error)
+        if message.startswith("invalid literal for int()"):
+            message = "Formulário incompleto ou com valores inválidos."
         if session is not None:
-            return 400, session_page(token, session, str(error)), "text/html; charset=utf-8"
-        return 400, start_page(str(error)), "text/html; charset=utf-8"
+            return 400, session_page(token, session, message), "text/html; charset=utf-8"
+        if form.get("action") in ("start", "adjust_initial"):
+            try:
+                class_index = int(form.get("class", "-1"))
+            except ValueError:
+                class_index = -1
+            if 0 <= class_index < len(game_data.CLASSES):
+                try:
+                    distribution = tuple(int(form.get(stat, "-1")) for stat in STATS)
+                    points = gerar.class_points(game_data.CLASSES[class_index][0])
+                    if any(value < 0 for value in distribution) or sum(distribution) > points:
+                        distribution = None
+                except ValueError:
+                    distribution = None
+                return 400, class_page(class_index, distribution, message), "text/html; charset=utf-8"
+        return 400, start_page(message), "text/html; charset=utf-8"
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -64,8 +64,17 @@ TESTES
 - .nojekyll e manifest.json estão presentes.
 
 SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
-- 41 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+- 45 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
+- Formulários URL-encoded foram simulados com cabeçalho normal, charset,
+  Content-Type ausente e text/plain. Os fluxos HTTP modernos e legados cobrem
+  classe, atributos, movimentos, habilidade, mercador, inventário, compra,
+  equipamento e próximo combate. A interface WSGI também foi exercitada.
+- Formatos não suportados, dados binários, percentuais malformados, campos
+  duplicados, extras ou ausentes e limites de tamanho/campos são rejeitados.
+  Logs de diagnóstico não incluem corpo ou token de sessão.
+- O Content-Type enviado pelo B40 é desconhecido; a correção é uma tentativa
+  baseada no relato, não uma confirmação de compatibilidade no aparelho.
 - Testes conferem player de música em Configurações e cena ASCII para cada região,
   sem autoplay ou JavaScript no navegador.
 - Testes renderizam batalhas para todas as 50 classes e confirmam retratos ASCII
@@ -83,8 +92,8 @@ SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
   usa a porta do ambiente e expõe /health.
 - Smoke test local via Waitress: /health e menu responderam HTTP 200; cabeçalhos
   de segurança foram enviados; formulários HTML funcionaram sem JavaScript.
-- A verificação pública do workflow testa o link do portal, /health, criação de
-  ficha, retratos do jogador/inimigo, troca inválida sem alteração de
+- A verificação pública do workflow testa o link do portal, /health, seleção
+  com Content-Type vazio, criação de ficha, retratos do jogador/inimigo, troca inválida sem alteração de
   HP/tabuleiro/turno e uma jogada válida; consulte o resultado no Actions após
   a publicação.
 - Navegador em 240x320: o menu e o combate mantiveram 240 px de largura; uma

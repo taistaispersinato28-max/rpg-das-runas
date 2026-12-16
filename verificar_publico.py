@@ -33,9 +33,12 @@ class Forms(HTMLParser):
             self.current = None
 
 
-def request(url, data=None):
+def request(url, data=None, legacy=False):
     body = None if data is None else urlencode(data).encode("utf-8")
-    req = Request(url, data=body, headers={"User-Agent": "RPG-das-Runas-verificacao/1.0"})
+    headers = {"User-Agent": "RPG-das-Runas-verificacao/1.0"}
+    if legacy:
+        headers["Content-Type"] = ""
+    req = Request(url, data=body, headers=headers)
     with urlopen(req, timeout=90) as response:
         return response.read().decode("utf-8")
 
@@ -76,6 +79,9 @@ def check(portal, campaign):
         raise ValueError("Seleção de classe não encontrada.")
 
     root = urljoin(campaign, "/")
+    legacy_html = request(root, {"action": "choose", "class": "0"}, legacy=True)
+    if "Classe selecionada: Agricultor" not in legacy_html:
+        raise ValueError("Seleção pública com Content-Type vazio não foi aceita.")
     html = request(root, {"action": "choose", "class": "0"})
     for _ in range(6):
         form = form_for(html, "adjust_initial")
@@ -144,7 +150,7 @@ def main():
     for attempt in range(6):
         try:
             check(sys.argv[1], sys.argv[2])
-            print("Portal, tutorial, /health, ficha, retratos, troca inválida sem penalidade e jogada válida: OK")
+            print("Portal, tutorial, /health, formulário legado, ficha, retratos, troca inválida sem penalidade e jogada válida: OK")
             return
         except (URLError, TimeoutError, ValueError, StopIteration) as error:
             if attempt == 5:

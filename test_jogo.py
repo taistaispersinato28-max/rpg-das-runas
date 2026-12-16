@@ -258,12 +258,14 @@ class ServerTests(unittest.TestCase):
     def setUp(self):
         servidor.SESSIONS.clear()
         self.conn = http.client.HTTPConnection(*self.server.server_address, timeout=10)
+        self.content_type = "application/x-www-form-urlencoded"
 
     def tearDown(self):
         self.conn.close()
 
     def post(self, data):
-        self.conn.request("POST", "/", urlencode(data), {"Content-Type": "application/x-www-form-urlencoded"})
+        headers = {} if self.content_type is None else {"Content-Type": self.content_type}
+        self.conn.request("POST", "/", urlencode(data), headers)
         response = self.conn.getresponse()
         return response.status, response.read().decode()
 
@@ -307,7 +309,7 @@ class ServerTests(unittest.TestCase):
         environ = {
             "REQUEST_METHOD": method,
             "PATH_INFO": path,
-            "CONTENT_TYPE": "application/x-www-form-urlencoded",
+            "CONTENT_TYPE": self.content_type or "",
             "CONTENT_LENGTH": str(len(raw)),
             "wsgi.input": BytesIO(raw),
         }
@@ -353,14 +355,20 @@ class ServerTests(unittest.TestCase):
         with patch.dict(os.environ, {"GAME_URL": campaign}):
             menu = gerar.game_entry_links()
 
-        def local_request(url, data=None):
+        def local_request(url, data=None, legacy=False):
             if url == portal:
                 return menu
             if url == portal + "classes.html":
                 return "Escolha uma classe"
             self.assertTrue(url.startswith(campaign))
             if data is not None:
-                status, html = self.post(data)
+                previous_content_type = self.content_type
+                try:
+                    if legacy:
+                        self.content_type = None
+                    status, html = self.post(data)
+                finally:
+                    self.content_type = previous_content_type
             else:
                 status, _, body = self.get("/" + url[len(campaign):])
                 html = body.decode("utf-8")
@@ -433,11 +441,28 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 405)
 
     def test_http_campaign_journey_from_class_creation_to_equipment_and_next_enemy(self):
+        self.campaign_journey()
+
+    def test_legacy_http_campaign_journey(self):
+        for content_type in (None, "text/plain; charset=ISO-8859-1"):
+            with self.subTest(content_type=content_type), self.assertLogs("servidor", level="WARNING"):
+                servidor.SESSIONS.clear()
+                self.content_type = content_type
+                self.campaign_journey()
+
+    def campaign_journey(self):
         status, _, start = self.get("/new-game")
         self.assertEqual(status, 200)
         status, class_page = self.post({"action": "choose", "class": "0"})
         self.assertEqual(status, 200)
         self.assertIn("Classe selecionada: Agricultor", class_page)
+        distribution = dict.fromkeys(("FOR", "AGI", "VIG", "INT", "ESP"), 0)
+        for _ in range(6):
+            status, _ = self.post({
+                "action": "adjust_initial", "class": "0", **distribution, "change": "FOR:1",
+            })
+            self.assertEqual(status, 200)
+            distribution["FOR"] += 1
         initial_board = rules.make_playable_board(random.Random(180), with_wildcard=False)
         with patch.object(rules, "make_playable_board", return_value=initial_board):
             status, html = self.post({
@@ -491,6 +516,11 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(session.victories, 1)
         self.assertEqual(session.level, 2)
         self.assertEqual(session.attribute_points, 2)
+        status, _ = self.post({
+            "action": "allocate", "stat": "0", "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(session.attribute_points, 1)
 
         status, skills = self.post({
             "action": "skills", "token": token, "revision": session.revision,
@@ -517,6 +547,11 @@ class ServerTests(unittest.TestCase):
         })
         self.assertEqual(status, 200)
         self.assertIn("weapon:0:1", session.inventory_weapons)
+        status, _ = self.post({
+            "action": "buy", "item": "relic:0",
+            "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
         self.assertEqual(self.post({
             "action": "inventory", "token": token, "revision": session.revision,
         })[0], 200)
@@ -530,6 +565,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(session.weapon_id, "weapon:0:1")
         self.assertIn(old_weapon, session.inventory_weapons)
         self.assertGreater(servidor.current_values(session)["attack"], old_attack)
+        status, _ = self.post({
+            "action": "equip_relic", "item": "relic:0",
+            "token": token, "revision": session.revision,
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(session.relic_id, "relic:0")
         status, _ = self.post({
             "action": "return", "token": token, "revision": session.revision,
         })
@@ -619,12 +660,85 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 410)
 
     def test_invalid_allocation_is_rejected(self):
-        status, _ = self.post({
-            "action": "start", "class": "0", "FOR": "7", "AGI": "0",
+        for content_type in ("application/x-www-form-urlencoded", None, "text/plain"):
+            self.content_type = content_type
+            for value in ("5", "7", "-1", "abc"):
+                with self.subTest(content_type=content_type, value=value):
+                    status, html = self.post({
+                        "action": "start", "class": "0", "FOR": value, "AGI": "0",
+                        "VIG": "0", "INT": "0", "ESP": "0",
+                    })
+                    self.assertEqual(status, 400)
+                    self.assertIn("Classe selecionada: Agricultor", html)
+                    self.assertFalse(servidor.SESSIONS)
+
+    def test_form_content_types_http_and_wsgi(self):
+        for content_type in (
+            "application/x-www-form-urlencoded",
+            "Application/X-Www-Form-Urlencoded; charset=UTF-8",
+            None,
+            "Text/Plain; charset=windows-1252",
+        ):
+            with self.subTest(content_type=content_type):
+                self.content_type = content_type
+                status, html = self.post({"action": "choose", "class": "0"})
+                self.assertEqual(status, 200)
+                self.assertIn("Classe selecionada: Agricultor", html)
+                status, _, html = self.wsgi_request("POST", "/", {"action": "choose", "class": "0"})
+                self.assertEqual(status, 200)
+                self.assertIn("Classe selecionada: Agricultor", html)
+        self.assertFalse(servidor.SESSIONS)
+
+    def test_rejects_malformed_legacy_forms_and_unsupported_types(self):
+        cases = (
+            ("multipart/form-data; boundary=example", b"action=choose&class=0"),
+            ("application/json", b'{"action":"choose","class":"0"}'),
+            ("text/plain", b"texto qualquer"),
+            ("text/plain", b"action=choose&class=0&unknown=x"),
+            ("text/plain", b"action=choose&class=0&class=1"),
+            ("text/plain", b"action=choose&class=%ZZ"),
+            ("text/plain", b"action=choose&class=%FF"),
+            ("text/plain", b"action=choose&class=0\x00"),
+            ("text/plain", b"action=choose&class=0&bad"),
+            ("text/plain", b"action=choose"),
+            ("text/plain", b"action=choose&class=0&" + b"x=1&" * 17),
+            ("", b"action=choose&class=0&" + b"x" * servidor.MAX_BODY),
+        )
+        for content_type, raw in cases:
+            with self.subTest(content_type=content_type, raw=raw[:60]):
+                status, _, _ = servidor.post_response("/", content_type, str(len(raw)), raw)
+                self.assertEqual(status, 400)
+                self.assertFalse(servidor.SESSIONS)
+
+    def test_legacy_rejection_does_not_change_session_or_log_sensitive_fields(self):
+        status, html = self.post({
+            "action": "start", "class": "0", "FOR": "6", "AGI": "0",
             "VIG": "0", "INT": "0", "ESP": "0",
         })
+        self.assertEqual(status, 200)
+        token = re.search(r'name="token" value="([^"]+)"', html).group(1)
+        session = servidor.SESSIONS[token]
+        body = urlencode({
+            "action": "select", "position": "0", "token": token,
+            "revision": "0", "unexpected": "private",
+        }).encode()
+        with self.assertLogs("servidor", level="WARNING") as logs:
+            status, _, _ = servidor.post_response("/", "text/plain; charset=UTF-8", str(len(body)), body)
         self.assertEqual(status, 400)
-        self.assertFalse(servidor.SESSIONS)
+        self.assertEqual((session.revision, session.selected), (0, None))
+        self.assertIn("POST / Content-Type=text/plain", logs.output[0])
+        self.assertNotIn(token, logs.output[0])
+        self.assertNotIn("private", logs.output[0])
+        self.content_type = None
+        status, _ = self.post({
+            "action": "select", "position": "0", "token": token, "revision": "0",
+        })
+        self.assertEqual(status, 200)
+        status, _ = self.post({
+            "action": "select", "position": "1", "token": token, "revision": "0",
+        })
+        self.assertEqual(status, 409)
+        self.assertEqual((session.revision, session.selected), (1, 0))
 
     def test_selecting_class_displays_its_details_before_start(self):
         status, html = self.post({"action": "choose", "class": "0"})
