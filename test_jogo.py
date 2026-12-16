@@ -1,4 +1,5 @@
 import http.client
+from html import escape
 from io import BytesIO
 import os
 import random
@@ -841,11 +842,103 @@ class ServerTests(unittest.TestCase):
                 session.enemy_index = index
                 session.victories = index * 5
                 html = servidor.battle_page("test-token", session)
-                self.assertIn(f"<h2>{region}</h2>", html)
-                self.assertIn(f"<p>{servidor.REGION_SCENES[region][0]}</p>", html)
+                self.assertIn(f"Região: {region}", html)
+                self.assertIn(servidor.REGION_SCENES[region][0], html)
                 self.assertIn(f"<pre>{servidor.REGION_SCENES[region][1]}</pre>", html)
                 self.assertIn("Turno 0", html)
                 self.assertNotIn("<script", html)
+
+    def test_battle_player_portraits_are_distinct_ascii_and_selector_is_unchanged(self):
+        portraits = [gerar.battle_player_art(index) for index in range(len(game_data.CLASSES))]
+        self.assertEqual(len(set(portraits)), len(game_data.CLASSES))
+        for art in portraits:
+            with self.subTest(art=art):
+                self.assertTrue(art.isascii())
+                self.assertLessEqual(max(map(len, art.splitlines())), 14)
+
+        selected = {
+            game_data.CLASSES[index][0]: portraits[index]
+            for index in (0, 1, 19, 29)
+        }
+        self.assertIn("O/", selected["Agricultor"])
+        self.assertIn("O+", selected["Marceneiro"])
+        self.assertIn("O/=", selected["Guerreiro"])
+        self.assertIn("M", selected["Mago"])
+
+        selector = servidor.start_page()
+        options = re.findall(r'<option value="\d+">([^<]+)</option>', selector)
+        self.assertEqual(
+            options,
+            [f'{item[0]} ({gerar.class_points(item[0])} pontos)' for item in game_data.CLASSES],
+        )
+        self.assertNotIn("<pre>", selector)
+
+        for index, character in enumerate(game_data.CLASSES):
+            points = gerar.class_points(character[0])
+            session = servidor.new_session(index, (points, 0, 0, 0, 0))
+            html = servidor.battle_page("test-token", session)
+            with self.subTest(character=character[0]):
+                self.assertIn(f'<h2>PERSONAGEM: {character[0]} Nv. 1</h2>', html)
+                self.assertIn(f'<pre>{escape(portraits[index])}</pre>', html)
+                self.assertLess(html.index("INIMIGO:"), html.index("PERSONAGEM:"))
+                self.assertLess(html.index("PERSONAGEM:"), html.index("Selecione uma peça"))
+                self.assertNotIn("<script", html)
+
+    def test_battle_enemy_portraits_cover_every_catalog_entry_in_ascii(self):
+        portraits = [
+            gerar.battle_enemy_art(index, enemy["name"])
+            for index, enemy in enumerate(game_data.DYNAMIC_ENCOUNTERS)
+        ]
+        self.assertEqual(len(set(portraits)), len(game_data.DYNAMIC_ENCOUNTERS))
+        category_examples = (
+            ("Elemental de Poeira", ".-*-."), ("Serpe do Brejo", "/~~~"),
+            ("A Fênix de Inverno", "/\\_v"), ("O Leviatã Submerso", ".-<o>"),
+            ("Vespa Rubra", "(o o)"), ("Golem de Cascalho", "+----+"),
+            ("Fantasma do Moinho", ".----"),
+            ("Mãe-Raiz, Senhora do Bosque", "( o_o )"), ("Orc Batedor", "/(O)\\"),
+        )
+        for name, signature in category_examples:
+            index = next(
+                i for i, enemy in enumerate(game_data.DYNAMIC_ENCOUNTERS)
+                if name.casefold() == enemy["name"].casefold()
+            )
+            self.assertIn(signature, portraits[index])
+        for index, (enemy, art) in enumerate(zip(game_data.DYNAMIC_ENCOUNTERS, portraits)):
+            with self.subTest(enemy=enemy["name"]):
+                self.assertTrue(art.isascii())
+                self.assertLessEqual(max(map(len, art.splitlines())), 14)
+                self.assertIn(f"{'B' if enemy['is_boss'] else 'C'}{index + 1:03d}", art)
+                self.assertEqual(art.startswith("   ^^^\n"), enemy["is_boss"])
+
+    def test_selected_player_stays_the_same_when_a_boss_replaces_the_enemy(self):
+        index = 19
+        session = servidor.new_session(index, (gerar.class_points("Guerreiro"), 0, 0, 0, 0))
+        initial_page = servidor.battle_page("test-token", session)
+        player_portrait = re.search(
+            r'<h2>PERSONAGEM:.*?</h2><pre>(.*?)</pre>', initial_page, re.DOTALL
+        ).group(1)
+        self.assertIn("PERSONAGEM: Guerreiro", initial_page)
+        initial_enemy = servidor.encounter_stats(session)["name"]
+
+        session.victories = 5
+        session.level = 8
+        with patch.object(servidor, "RNG", PredictableRng(7, chance=0.01)):
+            servidor.start_next_battle(session)
+
+        enemy = servidor.encounter_stats(session)
+        next_page = servidor.battle_page("test-token", session)
+        next_player_portrait = re.search(
+            r'<h2>PERSONAGEM:.*?</h2><pre>(.*?)</pre>', next_page, re.DOTALL
+        ).group(1)
+        self.assertTrue(enemy["is_boss"])
+        self.assertNotEqual(enemy["name"], initial_enemy)
+        self.assertEqual(next_player_portrait, player_portrait)
+        self.assertIn(f'INIMIGO: CHEFE: {enemy["name"]} Nv.', next_page)
+        self.assertIn(
+            f'<pre>{escape(gerar.battle_enemy_art(session.enemy_index, enemy["name"]))}</pre>',
+            next_page,
+        )
+        self.assertIn("Selecione uma peça", next_page)
 
     def test_boss_can_be_selected_as_a_distinct_campaign_encounter(self):
         session = servidor.new_session(0, (6, 0, 0, 0, 0))

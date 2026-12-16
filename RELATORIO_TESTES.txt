@@ -63,11 +63,16 @@ TESTES
 - A presença e os cabeçalhos das mídias locais foram conferidos.
 - .nojekyll e manifest.json estão presentes.
 
-SERVIDOR DINÂMICO (RENDER INDICA LIVE; VALIDAÇÃO EXTERNA PENDENTE)
-- 38 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
+- 41 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
 - Testes conferem player de música em Configurações e cena ASCII para cada região,
   sem autoplay ou JavaScript no navegador.
+- Testes renderizam batalhas para todas as 50 classes e confirmam retratos ASCII
+  distintos para as 150 criaturas e 50 chefes; testar chefe confirma que o retrato
+  do jogador permanece o mesmo ao mudar o encontro.
+- O seletor original mantém a lista, ordem e rótulos das 50 classes; nenhuma
+  alteração visual ou funcional foi feita nele.
 - O teste de equipamento confirma que trocar para/da arma com bônus de HP recalcula
   o HP máximo e o HP atual sem ultrapassar o novo limite.
 - Um teste HTTP integrado percorre criação de classe, movimento inválido, carga e
@@ -79,10 +84,14 @@ SERVIDOR DINÂMICO (RENDER INDICA LIVE; VALIDAÇÃO EXTERNA PENDENTE)
 - Smoke test local via Waitress: /health e menu responderam HTTP 200; cabeçalhos
   de segurança foram enviados; formulários HTML funcionaram sem JavaScript.
 - A verificação pública do workflow testa o link do portal, /health, criação de
-  ficha, troca inválida sem alteração de HP/tabuleiro/turno e uma jogada válida;
-  o resultado precisa ser consultado no Actions após a publicação.
+  ficha, retratos do jogador/inimigo, troca inválida sem alteração de
+  HP/tabuleiro/turno e uma jogada válida; consulte o resultado no Actions após
+  a publicação.
 - Navegador em 240x320: o menu e o combate mantiveram 240 px de largura; uma
   troca inválida não alterou HP/tabuleiro e uma troca válida resolveu o combate.
+- Chromium local em 240x320: fluxo real do seletor, ficha e início de batalha;
+  os dois retratos apareceram acima do tabuleiro e o documento manteve 240 px
+  (sem rolagem horizontal), com zero scripts carregados.
 - O servidor local usa Python e formulários HTML, sem JavaScript no navegador.
 - A campanha inclui 15 habilidades por classe, 20 variações de arma/ferramenta
   por classe, 50 relíquias, inimigos e chefes com fichas geradas por arquétipos.
@@ -94,13 +103,13 @@ SERVIDOR DINÂMICO (RENDER INDICA LIVE; VALIDAÇÃO EXTERNA PENDENTE)
   inatividade e são perdidas quando o servidor reinicia.
 - O serviço Render foi criado pelo proprietário e o painel mostra estado Live em
   https://rpg-das-runas-taistaispersinato28-max.onrender.com.
-- A rota pública /health não pôde ser verificada deste ambiente: a resolução DNS
-  falhou. O estado Live do painel não substitui o teste HTTP externo.
+- A resolução DNS do Render não funciona neste ambiente; a confirmação HTTP
+  externa deve ser lida no job public-check referente ao commit mais recente.
 - O workflow do Pages usa a URL Render confirmada como padrão e aceita a variável
   GAME_URL para substituir o endereço no futuro.
 - O workflow do Pages pode exigir acionamento manual no GitHub Actions nesta sessão.
-- Não houve validação em Android, B40/clone, serviço de hospedagem Python ou URL
-  pública para esta versão.
+- O layout foi conferido no navegador a 240x320; a compatibilidade física com
+  Android e com o B40/clone ainda precisa ser testada no próprio aparelho.
 
 LIMITES DO TUTORIAL ESTÁTICO
 - A batalha é uma sequência pré-calculada.

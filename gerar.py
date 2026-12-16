@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import re
+import unicodedata
 from urllib.parse import urlsplit
 
 import game_data
@@ -185,6 +186,108 @@ def ascii_enemy(index: int, name: str) -> str:
         )
         art = variants[index % len(variants)].replace("{x}", "O")
     return f"<pre>{art}\n   {escape(name)}</pre>"
+
+
+def battle_player_art(index: int) -> str:
+    """Return a compact, class-specific ASCII portrait for the dynamic battle."""
+    if not 0 <= index < len(game_data.CLASSES):
+        raise ValueError("Classe inválida.")
+    class_name, weapon_name, marker = (
+        game_data.CLASSES[index][0],
+        game_data.CLASSES[index][2].casefold(),
+        game_data.CLASSES[index][4],
+    )
+    weapon = weapon_name
+    if any(word in weapon for word in ("enxada", "foice", "raiz")):
+        prop = "/"
+    elif any(word in weapon for word in ("machado", "martelo", "malho", "picareta")):
+        prop = "+"
+    elif any(word in weapon for word in ("arco", "rapieira", "espada", "adaga", "sabre")):
+        prop = "="
+    elif any(word in weapon for word in ("lanca", "lança", "tridente")):
+        prop = "|"
+    elif any(word in weapon for word in ("cajado", "bastao", "bastão", "bastões")):
+        prop = "*"
+    elif any(word in weapon for word in ("escudo", "maça", "maca")):
+        prop = "#"
+    elif any(word in weapon for word in ("agulha", "chicote", "leque")):
+        prop = "~"
+    elif any(word in weapon for word in ("chave", "cinzel", "ferramenta")):
+        prop = "T"
+    elif any(word in weapon for word in ("alaude", "alaúde", "balanca", "balança", "bússola", "bussola")):
+        prop = "Y"
+    else:
+        prop = "!"
+    poses = (
+        "  O{p}\n /| [{n}]\n / \\",
+        "\\O{p}\n |\\ [{n}]\n / \\",
+        " O/{p}\n /| [{n}]\n / \\",
+        "\\O/{p}\n  | [{n}]\n / \\",
+        " [O]{p}\n <|> [{n}]\n / \\",
+        "  O{p}\n _|> [{n}]\n / \\",
+        " \\O{p}\n  |\\ [{n}]\n _/ \\",
+        "  O{p}\n /|) [{n}]\n / \\",
+        "  O{p}\n /|\\ [{n}]\n //\\\\",
+        "  O{p}\n /|\\ [{n}]\n /_\\\\",
+    )
+    featured_poses = {"Agricultor": 0, "Marceneiro": 1, "Guerreiro": 2, "Mago": 3}
+    pose_index = featured_poses.get(class_name, index % len(poses))
+    return poses[pose_index].format(p=prop, n=f"{marker}{index + 1:02d}")
+
+
+def battle_enemy_art(index: int, name: str) -> str:
+    """Return a compact ASCII portrait chosen from the enemy's catalog name."""
+    if not 0 <= index < len(game_data.DYNAMIC_ENCOUNTERS):
+        raise ValueError("Inimigo inválido.")
+    normalized = unicodedata.normalize("NFKD", name.casefold())
+    normalized = "".join(char for char in normalized if not unicodedata.combining(char))
+    kinds = (
+        ("bird", ("ave", "abutre", "corvo", "harpia", "passaro", "pássaro", "grifo", "fenix", "fênix", "roc", "mariposa", "gargula")),
+        ("elemental", ("elemental",)),
+        ("serpent", ("cobra", "serpe", "serpente", "hidra", "basilisco")),
+        ("aquatic", ("peixe", "arraia", "lula", "polvo", "piranha", "caranguejo", "crocodilo", "leviata", "leviatã", "baleia", "caracol", "lesma", "lodo")),
+        ("insect", ("besouro", "vespa", "escaravelho", "aranha", "centopeia", "escorpiao", "escorpião", "praga")),
+        ("construct", ("golem", "colosso", "automato", "autômato", "boneco", "marionete", "cavaleiro", "guardiao", "guardião", "ferreiro", "titã", "tita", "mimico")),
+        ("spirit", ("fantasma", "espectro", "sombra", "vulto", "espectral", "vazio", "oco", "sem rosto", "fada", "mascara")),
+        ("plant", ("raiz", "vinha", "arvore", "árvore", "fungo", "druida", "espinho")),
+        ("beast", ("rato", "lobo", "hiena", "cao", "cão", "sapo", "rã", "urso", "cervo",
+                   "rinoceronte", "touro", "bode", "lagarto", "fera", "minotauro", "troll")),
+        ("humanoid", ("orc", "goblin", "caçador", "cacador", "rei", "rainha", "mago", "bruxa", "general", "imperador", "senhor")),
+    )
+    def fold_ascii(value):
+        value = unicodedata.normalize("NFKD", value.casefold())
+        return "".join(char for char in value if not unicodedata.combining(char))
+
+    normalized_words = set(re.findall(r"[a-z0-9]+", normalized))
+    kind = next(
+        (
+            candidate for candidate, words in kinds
+            if any(
+                (fold_ascii(word) in normalized if " " in word
+                 else fold_ascii(word) in normalized_words)
+                for word in words
+            )
+        ),
+        "beast",
+    )
+    boss = game_data.DYNAMIC_ENCOUNTERS[index]["is_boss"]
+    tag = f"{'B' if boss else 'C'}{index + 1:03d}"
+    portraits = {
+        "beast": f"  /\\_/\\\n (o.o )\n /|{tag}|\\",
+        "bird": f"  /\\_v_/\\\n ( o.o )\n  /{tag}\\",
+        "elemental": f"  .-*-.\n ( {tag} )\n  ~*~",
+        "serpent": f"   /~~~\\\n  (o   o)\n  /=={tag}=>",
+        "aquatic": f"  .-<o>-. \n / (___) \\\n   {tag}",
+        "insect": f" \\_\\^/_/\n  (o o)\n /{tag}\\",
+        "construct": f"  +----+\n  |O{tag}|\n  /|__|\\",
+        "spirit": f"  .----.\n ( o  o )\n  ~{tag}~",
+        "plant": f"  /\\|/\\\n ( o_o )\n  /{tag}\\",
+        "humanoid": f"   {tag}\n  /(O)\\\n  /|#|\\",
+    }
+    art = portraits[kind]
+    if boss:
+        art = "   ^^^\n" + art
+    return art
 
 
 def valid_game_url(value: str) -> str:

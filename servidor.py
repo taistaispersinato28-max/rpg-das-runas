@@ -228,6 +228,8 @@ def page(body):
             'border-collapse:collapse;text-align:center}td{border:1px solid #697386}'
             '.board td{padding:1px}.board td button{width:100%;min-width:0;min-height:32px;padding:2px}'
             'pre{font:12px monospace;white-space:pre-wrap;overflow-wrap:anywhere}'
+            '.battle-actor{border:1px solid #697386;padding:3px;margin:3px 0}'
+            '.battle-actor h2{margin:1px 0}.battle-actor pre{margin:2px 0}'
             '.selected{outline:2px solid #fff3a6}'
             '.pad{text-align:center}.pad button,.pad span{display:inline-block;width:40px;'
             'min-height:36px}.notice{border:1px solid;padding:5px}</style></head>'
@@ -405,29 +407,37 @@ def battle_page(token, session, notice=""):
     region_description, region_art = REGION_SCENES.get(
         enemy["region"], ("A região muda a cada etapa da jornada.", "  .  .  .\n---  O  ---")
     )
+    boss_label = "CHEFE: " if enemy["is_boss"] else ""
+    enemy_art = escape(gerar.battle_enemy_art(session.enemy_index, enemy["name"]))
+    player_art = escape(gerar.battle_player_art(session.class_index))
     body = (
         f'<h1>Combate - {escape(name)}</h1>'
-        f'<section><h2>{escape(enemy["region"])}</h2>'
-        f'<p>{escape(region_description)}</p><pre>{escape(region_art)}</pre></section>'
-        f'<section class="notice"><b>{"CHEFE: " if enemy["is_boss"] else ""}'
-        f'{escape(enemy["name"])}</b> Nv. {enemy["level"]} — '
-        f'{state.enemy_hp}/{state.enemy_max} HP | Região: {escape(enemy["region"])}<br>'
-        f'Habilidade inimiga: {escape(enemy["ability_name"])} '
-        f'({escape(enemy["ability_description"])}). Defesa {enemy["defense"]}<br>'
-        f'{escape(name)} — Nv. {session.level} | XP {session.xp}/{xp_for_next_level(session.level)} | '
-        f'{state.hp}/{state.hp_max} HP | Escudo {state.shield} | Mana {state.mana}% | '
-        f'{session.coins} moedas<br>'
-        f'FOR {stats[0]} AGI {stats[1]} VIG {stats[2]} INT {stats[3]} ESP {stats[4]}<br>'
-        f'Arma: {escape(weapon_name)} | Dano A: {values["attack"]} | '
-        f'Habilidade: {escape(skill["name"])} | Efeitos: {escape(status_text)}</section>'
+        '<section class="notice">'
+        '<div class="battle-actor">'
+        f'<h2>INIMIGO: {boss_label}{escape(enemy["name"])} Nv. {enemy["level"]}</h2>'
+        f'<pre>{enemy_art}</pre>'
+        f'<p>HP: {state.enemy_hp}/{state.enemy_max} | Defesa {enemy["defense"]}</p>'
+        f'<p>Habilidade: {escape(enemy["ability_name"])} '
+        f'({escape(enemy["ability_description"])})</p></div>'
+        '<div class="battle-actor">'
+        f'<h2>PERSONAGEM: {escape(name)} Nv. {session.level}</h2>'
+        f'<pre>{player_art}</pre>'
+        f'<p>HP: {state.hp}/{state.hp_max} | Escudo {state.shield} | Mana {state.mana}% | '
+        f'XP {session.xp}/{xp_for_next_level(session.level)} | {session.coins} moedas</p>'
+        f'<p>FOR {stats[0]} AGI {stats[1]} VIG {stats[2]} INT {stats[3]} ESP {stats[4]}</p>'
+        f'<p>Arma: {escape(weapon_name)} | Dano A: {values["attack"]} | '
+        f'Habilidade: {escape(skill["name"])} | Efeitos: {escape(status_text)}</p></div>'
+        f'<p>Região: {escape(enemy["region"])} — {escape(region_description)}</p>'
+        f'<pre>{escape(region_art)}</pre>'
         f'<p>Vitórias: {session.victories} | Turno {state.turn} | Tabuleiro {size}x{size}</p>'
+        '</section>'
         '<p><a href="/music">MÚSICA</a></p>'
-        '<form method="post" action="/">' + hidden(token, session, "inventory")
+        '<form method="post" action="/">'
+        + hidden(token, session, "inventory")
         + '<button type="submit">INVENTÁRIO</button></form>'
-        '<form method="post" action="/">' + hidden(token, session, "skills")
+        '<form method="post" action="/">'
+        + hidden(token, session, "skills")
         + '<button type="submit">HABILIDADES</button></form>'
-        f'{gerar.ascii_player(session.class_index, name)}'
-        f'{gerar.ascii_enemy(session.enemy_index, enemy["name"])}'
         f'{message}'
     )
     if state.hp <= 0 or state.enemy_hp <= 0:

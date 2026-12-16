@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verifica o portal e uma jogada real na campanha publicada."""
 from html.parser import HTMLParser
+from html import escape
 import re
 import sys
 import time
@@ -9,6 +10,7 @@ from urllib.parse import urlencode, urljoin
 from urllib.request import Request, urlopen
 
 import game_rules
+import gerar
 import verificar
 
 
@@ -85,6 +87,15 @@ def check(portal, campaign):
         raise ValueError("Tabuleiro inicial não encontrado.")
     if game_rules.match_groups(board) or not game_rules.has_playable_moves(board):
         raise ValueError("Tabuleiro inicial não é jogável.")
+    if "INIMIGO: Rato de Cinzas Nv. 1" not in html:
+        raise ValueError("Nome e nível do inimigo não aparecem na batalha pública.")
+    if "PERSONAGEM: Agricultor Nv. 1" not in html:
+        raise ValueError("Classe e nível do jogador não aparecem na batalha pública.")
+    for portrait in (gerar.battle_enemy_art(0, "Rato de Cinzas"), gerar.battle_player_art(0)):
+        if f"<pre>{escape(portrait)}</pre>" not in html:
+            raise ValueError("Retrato ASCII do jogador ou do inimigo não aparece no combate público.")
+    if "<script" in html.lower():
+        raise ValueError("A página pública de combate contém JavaScript.")
 
     before_invalid = battle_snapshot(html)
     invalid_move = next(
@@ -133,7 +144,7 @@ def main():
     for attempt in range(6):
         try:
             check(sys.argv[1], sys.argv[2])
-            print("Portal, tutorial, /health, ficha, troca inválida sem penalidade e jogada válida: OK")
+            print("Portal, tutorial, /health, ficha, retratos, troca inválida sem penalidade e jogada válida: OK")
             return
         except (URLError, TimeoutError, ValueError, StopIteration) as error:
             if attempt == 5:
