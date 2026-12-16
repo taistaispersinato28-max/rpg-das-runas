@@ -5,8 +5,15 @@ from itertools import product
 import random
 from functools import lru_cache
 
-SYMBOLS = ("A", "D", "H", "M")
-STAGE_RUNES = ("A", "D", "H", "M", "M", "M")
+SYMBOLS = ("A", "D", "V", "M")
+SPECIAL_RUNE = "★"
+STAGE_RUNES = ("A", "D", "V", "M", "M", "M")
+MOVE_DELTAS = {
+    "up": (-1, 0),
+    "down": (1, 0),
+    "left": (0, -1),
+    "right": (0, 1),
+}
 EDGES = []
 for row in range(4):
     for col in range(4):
@@ -82,6 +89,28 @@ def matching_moves(board):
     return moves
 
 
+def adjacent_position(position: int, direction: str):
+    """Return the neighboring board index, or None when the move leaves the board."""
+    if direction not in MOVE_DELTAS or not 0 <= position < 16:
+        raise ValueError("Posição ou direção inválida.")
+    row, col = divmod(position, 4)
+    row_delta, col_delta = MOVE_DELTAS[direction]
+    next_row, next_col = row + row_delta, col + col_delta
+    if not (0 <= next_row < 4 and 0 <= next_col < 4):
+        return None
+    return next_row * 4 + next_col
+
+
+def attempt_move(board, position: int, direction: str):
+    """Swap exactly one adjacent pair and return its matches, if any."""
+    neighbor = adjacent_position(position, direction)
+    if neighbor is None:
+        return tuple(board), ()
+    swapped = list(board)
+    swapped[position], swapped[neighbor] = swapped[neighbor], swapped[position]
+    return tuple(swapped), tuple(match_groups(swapped))
+
+
 @lru_cache(maxsize=2048)
 def make_board(target_rune: str, seed: int):
     """Gera tabuleiro 4x4 sem trios prévios e com exatamente uma troca vencedora."""
@@ -142,10 +171,10 @@ def simulate_tutorial(base_stats, distribution, class_index):
         elif rune == "D":
             shield += values["shield_power"]
             effect = f"A runa D cria {values['shield_power']} pontos de escudo (total: {shield})."
-        elif rune == "H":
+        elif rune == "V":
             before = hp
             hp = min(hp_max, hp + values["healing"])
-            effect = f"A runa H recupera {hp - before} HP (cura potencial: {values['healing']})."
+            effect = f"A runa V recupera {hp - before} HP (cura potencial: {values['healing']})."
         elif rune == "M":
             before = mana
             mana = min(100, mana + values["mana_per_match"])

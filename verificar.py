@@ -19,10 +19,16 @@ class AuditParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.links = []
+        self.media = []
         self.ids = []
         self.scripts = 0
         self.iframes = 0
         self.handlers = []
+        self.audio = []
+        self.details = 0
+        self.summaries = 0
+        self.boards = []
+        self._board = None
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -34,9 +40,28 @@ class AuditParser(HTMLParser):
             self.links.append(attrs["href"])
         if "id" in attrs:
             self.ids.append(attrs["id"])
+        if "src" in attrs:
+            self.media.append(attrs["src"])
+        if tag == "audio":
+            self.audio.append(attrs)
+        if tag == "details":
+            self.details += 1
+        if tag == "summary":
+            self.summaries += 1
+        if tag == "table" and "tabuleiro" in attrs.get("class", "").split():
+            self._board = {"rows": 0, "cells": 0}
+            self.boards.append(self._board)
+        elif tag == "tr" and self._board is not None:
+            self._board["rows"] += 1
+        elif tag == "td" and self._board is not None:
+            self._board["cells"] += 1
         for key in attrs:
             if key.lower().startswith("on"):
                 self.handlers.append(key)
+
+    def handle_endtag(self, tag):
+        if tag == "table" and self._board is not None:
+            self._board = None
 
 
 def fail(message: str) -> None:
@@ -70,7 +95,6 @@ def main() -> int:
     if len(game_data.WEAPON_QUALITIES) != 20:
         fail("devem existir exatamente 20 equipamentos")
 
-    point_sets = []
     POINTS_6 = {"Agricultor", "Herbalista", "Coletor", "Pastor", "Comerciante", "Lenhador"}
     POINTS_4 = {"Caçador", "Guerreiro", "Escudeiro", "Arqueiro", "Lanceiro", "Espadachim",
                 "Duelista", "Guardião", "Cavaleiro", "Bárbaro", "Monge", "Druida", "Vigia", "Paladino"}
@@ -103,6 +127,161 @@ def main() -> int:
 
     if expected_battles != 5110:
         fail(f"esperadas 5110 batalhas, encontradas {expected_battles}")
+    if game_rules.STAGE_RUNES != ("A", "D", "V", "M", "M", "M"):
+        fail("a sequência do tutorial deve ser A, D, V, M, M, M")
+    if game_rules.SPECIAL_RUNE != "★" or game_rules.SPECIAL_RUNE in game_rules.SYMBOLS:
+        fail("a runa especial ★ deve estar catalogada, mas inativa nos tabuleiros")
+
+    def slug(text):
+        for old, new in (("á", "a"), ("à", "a"), ("ã", "a"), ("â", "a"), ("é", "e"),
+                         ("ê", "e"), ("í", "i"), ("ó", "o"), ("ô", "o"), ("õ", "o"),
+                         ("ú", "u"), ("ç", "c")):
+            text = text.replace(old, new)
+        return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+    direction_labels = {key: key.upper() for key in game_rules.MOVE_DELTAS}
+    stage_page_count = 0
+    valid_directed_moves = 0
+    invalid_directed_moves = 0
+    for class_index, (name, _, _, base, _, _) in enumerate(game_data.CLASSES):
+        class_slug = slug(name)
+        for dist in game_rules.exact_allocations(class_points(name)):
+            initial_name = game_rules.dist_filename(dist)
+            stem = initial_name[:-5]
+            filenames = [initial_name] + [f"{stem}-etapa-{number}.html" for number in range(2, 7)]
+            skill_name = f"{stem}-habilidade.html"
+            victory_name = f"{stem}-vitoria.html"
+            simulation = game_rules.simulate_tutorial(base, dist, class_index)
+            values = simulation["values"]
+            for stage_index, rune in enumerate(game_rules.STAGE_RUNES, 1):
+                current_name = filenames[stage_index - 1]
+                current_path = SITE / "batalhas" / class_slug / current_name
+                if not current_path.is_file():
+                    fail(f"estado de batalha ausente: {current_path.relative_to(SITE)}")
+                text = current_path.read_text(encoding="utf-8")
+                parser = AuditParser()
+                parser.feed(text)
+                stage_page_count += 1
+                if len(parser.boards) != 1 or parser.boards[0] != {"rows": 4, "cells": 16}:
+                    fail(f"{current_name} não mostra exatamente um tabuleiro 4x4")
+                if len(re.findall(r"Tabuleiro atual", text)) != 1:
+                    fail(f"{current_name} contém mais de um estado/formação")
+                if any(term in text for term in ("Resultado: vitória", "HP final do inimigo", "Nível 2")):
+                    fail(f"{current_name} antecipa a vitória ou recompensa")
+                if parser.details != 16 or parser.summaries != 16:
+                    fail(f"{current_name} não oferece 16 seleções nativas")
+
+                board, winning_left, winning_right, matched_positions, swapped = game_rules.make_board(
+                    rune, class_index * 100 + stage_index
+                )
+                if game_rules.match_groups(board):
+                    fail(f"{current_name} inicia com combinação pronta")
+                matching_moves = game_rules.matching_moves(board)
+                if len(matching_moves) != 1:
+                    fail(f"{current_name} não tem exatamente uma jogada vencedora")
+                groups = matching_moves[0][3]
+                if len(groups) != 1 or groups[0][0] != rune or len(groups[0][1]) != 3:
+                    fail(f"{current_name} combina runa ou quantidade incorreta")
+                if rune == "V" and not simulation["states"][stage_index - 1]["effect"].startswith("A runa V recupera"):
+                    fail(f"{current_name} não aplica a cura à runa V")
+
+                pieces = re.findall(
+                    r'<td><details name="selected-piece" id="select-(\d+)">(.*?)</details></td>',
+                    text, re.S,
+                )
+                if len(pieces) != 16:
+                    fail(f"{current_name} não possui seleção única por peça")
+                rendered_symbols = re.findall(r"<summary [^>]+>([A-Z])</summary>", text)
+                if tuple(rendered_symbols) != tuple(board):
+                    fail(f"{current_name} mostra runas diferentes do estado calculado")
+                state_before = (
+                    {"hp": values["hp_max"], "hp_max": values["hp_max"], "shield": 0, "mana": 0,
+                     "enemy_hp": simulation["enemy_initial"], "enemy_max": simulation["enemy_initial"]}
+                    if stage_index == 1 else simulation["states"][stage_index - 2]
+                )
+                if (
+                    f"HP {state_before['hp']}/{state_before['hp_max']}" not in text
+                    or f"Escudo {state_before['shield']}" not in text
+                    or f"Mana {state_before['mana']}%" not in text
+                    or f"Inimigo {state_before['enemy_hp']}/{state_before['enemy_max']}" not in text
+                ):
+                    fail(f"{current_name} não mostra o estado atual do combate")
+                expected_links = 0
+                found_winning_links = 0
+                for position_text, piece_html in pieces:
+                    position = int(position_text)
+                    for direction in game_rules.MOVE_DELTAS:
+                        neighbor = game_rules.adjacent_position(position, direction)
+                        if neighbor is None:
+                            continue
+                        expected_links += 1
+                        _, groups_after = game_rules.attempt_move(board, position, direction)
+                        link_match = re.search(
+                            rf'href="([^"]+)">{direction_labels[direction]}</a>', piece_html
+                        )
+                        if not link_match:
+                            fail(f"{current_name}: direção {direction} ausente na casa {position}")
+                        href = link_match.group(1)
+                        if groups_after:
+                            found_winning_links += 1
+                            valid_directed_moves += 1
+                            if stage_index == 6:
+                                destination = skill_name
+                            else:
+                                destination = filenames[stage_index]
+                            expected_href = f"{destination}#result-valid-{position}-{direction}"
+                            if href != expected_href:
+                                fail(f"{current_name}: movimento válido aponta para {href}, esperado {expected_href}")
+                            target_path = current_path.parent / destination
+                            if not target_path.is_file():
+                                fail(f"destino de movimento válido ausente: {destination}")
+                            target_text = target_path.read_text(encoding="utf-8")
+                            if f'id="result-valid-{position}-{direction}"' not in target_text:
+                                fail(f"destino não identifica a ação: {expected_href}")
+                            if stage_index < 6 and (
+                                f"As três runas {rune} das casas" not in target_text
+                                and "As runas M das casas" not in target_text
+                            ):
+                                fail(f"resultado não descreve a remoção: {expected_href}")
+                        else:
+                            invalid_directed_moves += 1
+                            expected_href = f"#result-invalid-{stage_index}-{position}-{direction}"
+                            if href != expected_href:
+                                fail(f"{current_name}: movimento inválido aponta para {href}, esperado {expected_href}")
+                            if f'id="result-invalid-{stage_index}-{position}-{direction}"' not in text:
+                                fail(f"mensagem de troca inválida ausente: {expected_href}")
+                    if board[position] not in game_rules.SYMBOLS:
+                        fail(f"runa desconhecida em {current_name}, casa {position}")
+                if expected_links != 48 or found_winning_links != 2:
+                    fail(f"{current_name} tem direções incorretas ({expected_links}) ou troca vencedora não única")
+
+                if stage_index < 6 and f"etapa {stage_index + 1}/6" in text:
+                    fail(f"{current_name} exibe antecipadamente o tabuleiro seguinte")
+            skill_path = SITE / "batalhas" / class_slug / skill_name
+            victory_path = SITE / "batalhas" / class_slug / victory_name
+            if not skill_path.is_file() or not victory_path.is_file():
+                fail(f"estado de habilidade ou vitória ausente para {name} {dist}")
+            skill_text = skill_path.read_text(encoding="utf-8")
+            if "USAR GOLPE DE MANA" not in skill_text or "Vitória" in skill_text:
+                fail(f"habilidade final não exige ação explícita para {name} {dist}")
+            if not re.search(r"As runas M das casas", skill_text, re.I) or not re.search(
+                r"inimigo causou", skill_text, re.I
+            ):
+                fail(f"resultado da última combinação não informa remoção/contra-ataque para {name} {dist}")
+            if victory_name not in skill_text:
+                fail(f"habilidade final não aponta para vitória {name} {dist}")
+            victory_text = victory_path.read_text(encoding="utf-8")
+            if "Vitória" not in victory_text or "Resultado: vitória" not in victory_text:
+                fail(f"estado final de vitória inválido para {name} {dist}")
+
+    if stage_page_count != expected_battles * 6:
+        fail(f"esperadas {expected_battles * 6} páginas de turno, encontradas {stage_page_count}")
+    expected_battle_pages = expected_battles * 8
+    actual_battle_pages = len(list((SITE / "batalhas").rglob("*.html")))
+    if actual_battle_pages != expected_battle_pages:
+        fail(f"esperadas {expected_battle_pages} páginas/estados de batalha, encontradas {actual_battle_pages}")
+    if "H" in game_rules.SYMBOLS or game_rules.SYMBOLS != ("A", "D", "V", "M"):
+        fail("as runas ativas devem ser A, D, V e M")
 
     for stage in range(1, 7):
         rune = game_rules.STAGE_RUNES[stage - 1]
@@ -116,11 +295,14 @@ def main() -> int:
 
     html_count = 0
     link_count = 0
+    audio_pages = []
     for html_file in SITE.rglob("*.html"):
         html_count += 1
         text = html_file.read_text(encoding="utf-8")
         parser = AuditParser()
         parser.feed(text)
+        if parser.audio:
+            audio_pages.append((html_file, parser.audio))
         if parser.scripts or parser.iframes or parser.handlers:
             fail(f"HTML proibido em {html_file.relative_to(SITE)}")
         if re.search(r"javascript\s*:", text, re.I):
@@ -141,6 +323,35 @@ def main() -> int:
             target = (html_file.parent / target_text).resolve()
             if not target.exists():
                 fail(f"arquivo ausente {href} em {html_file.relative_to(SITE)}")
+        for src in parser.media:
+            if src.startswith(("http://", "https://", "/")):
+                fail(f"mídia deve ser local e relativa: {src}")
+            target = (html_file.parent / src).resolve()
+            if not target.is_file():
+                fail(f"mídia ausente {src} em {html_file.relative_to(SITE)}")
+
+    if len(audio_pages) != 2:
+        fail(f"esperadas duas páginas com player de áudio, encontradas {len(audio_pages)}")
+    for audio_page, audio_elements in audio_pages:
+        if len(audio_elements) != 1:
+            fail(f"mais de um player na página {audio_page.relative_to(SITE)}")
+        attrs = audio_elements[0]
+        if "controls" not in attrs or "loop" not in attrs or "autoplay" in attrs:
+            fail(f"player deve ter controls e loop, sem autoplay: {audio_page.relative_to(SITE)}")
+        if attrs.get("preload") != "none":
+            fail(f"player deve evitar pré-carregar áudio: {audio_page.relative_to(SITE)}")
+        audio_markup = audio_page.read_text(encoding="utf-8")
+        if not re.search(
+            r'<source src="assets/tema-rpg\.mp3" type="audio/mpeg">\s*'
+            r'<source src="assets/tema-rpg\.wav" type="audio/wav">',
+            audio_markup,
+        ):
+            fail(f"MP3 principal ou WAV alternativo está fora de ordem em {audio_page.relative_to(SITE)}")
+
+    if not (SITE / "musica.html").is_file():
+        fail("página musica.html ausente")
+    if "H" in game_rules.SYMBOLS or "V" not in game_rules.STAGE_RUNES:
+        fail("cura deve usar V e a runa H não pode estar ativa")
 
     media = {
         "assets/acampamento.gif": b"GIF89",
@@ -158,12 +369,19 @@ def main() -> int:
     manifest = json.loads((SITE / "manifest.json").read_text(encoding="utf-8"))
     if manifest["battles"] != 5110:
         fail("manifesto não informa 5110 batalhas")
+    if (
+        manifest.get("battle_turn_pages") != 30660
+        or manifest.get("battle_state_pages") != 40880
+    ):
+        fail("manifesto não informa a quantidade correta de estados de combate")
 
     print("RESULTADO: APROVADO")
     print(f"Classes: {len(game_data.CLASSES)}")
     print(f"Batalhas: {expected_battles}")
     print(f"Páginas HTML: {html_count}")
     print(f"Links internos auditados: {link_count}")
+    print(f"Estados de batalha testados: {stage_page_count} tabuleiros, {valid_directed_moves} movimentos válidos e {invalid_directed_moves} inválidos")
+    print("Player de música: loop/controlos nativos, sem autoplay; ficheiros locais presentes.")
     print("Nenhum JavaScript, handler de evento, iframe ou link javascript: encontrado.")
     return 0
 
