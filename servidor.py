@@ -12,7 +12,7 @@ import re
 import secrets
 import threading
 import time
-from urllib.parse import parse_qs
+from urllib.parse import parse_qsl, urlsplit
 
 import game_data
 import game_rules
@@ -271,21 +271,29 @@ def page(body):
             f'<body>{body}</body></html>')
 
 
-def start_page(message=""):
+def start_page(message="", selected_class=None):
     options = "".join(
-        f'<option value="{i}">{escape(item[0])} ({gerar.class_points(item[0])} pontos)</option>'
+        f'<option value="{i}"{" selected" if i == selected_class else ""}>'
+        f'{escape(item[0])} ({gerar.class_points(item[0])} pontos)</option>'
         for i, item in enumerate(game_data.CLASSES)
     )
     notice = f'<p class="notice">{escape(message)}</p>' if message else ""
     return page(
         '<h1>Nova jornada</h1><p>Experimento de campanha em desenvolvimento.</p>'
-        f'{notice}<form method="post" action="/">'
-        '<input type="hidden" name="action" value="choose">'
+        f'{notice}<form method="get" action="/choose">'
         f'<label>Classe: <select name="class">{options}</select></label>'
         '<p><button type="submit">CONTINUAR</button></p></form>'
         '<p><a href="/">Menu principal</a></p>'
         '<p>Ao abandonar a sessão ela expira após 30 minutos. Não há salvamento permanente.</p>'
     )
+
+
+def _selected_class_from_raw(raw):
+    matches = re.findall(rb"(?:^|[&\r\n])class=([0-9]{1,3})(?=[&\r\n]|$)", raw)
+    if len(matches) != 1:
+        return None
+    class_index = int(matches[0])
+    return class_index if 0 <= class_index < len(game_data.CLASSES) else None
 
 
 def menu_page():
@@ -874,6 +882,28 @@ def start_next_battle(session):
 
 
 def get_response(path):
+    request_path = urlsplit(path)
+    if request_path.path == "/choose":
+        try:
+            fields = parse_qsl(
+                request_path.query, keep_blank_values=True, max_num_fields=2,
+                strict_parsing=True, errors="strict",
+            )
+            if (
+                len(fields) != 1 or fields[0][0] != "class"
+                or not re.fullmatch(r"[0-9]{1,3}", fields[0][1])
+            ):
+                raise ValueError
+            class_index = int(fields[0][1])
+            if not 0 <= class_index < len(game_data.CLASSES):
+                raise ValueError
+        except ValueError:
+            return (
+                400, start_page("Classe inválida; escolha uma classe da lista."),
+                "text/html; charset=utf-8",
+            )
+        return 200, class_page(class_index), "text/html; charset=utf-8"
+    path = request_path.path
     if path == "/health":
         return 200, "ok", "text/plain; charset=utf-8"
     if path == "/":
@@ -890,22 +920,64 @@ def get_response(path):
     return 404, page("<h1>Página não encontrada.</h1>"), "text/html; charset=utf-8"
 
 
-def parse_form(raw, legacy=False):
-    if legacy and (
-        not re.fullmatch(rb"[A-Za-z0-9._~%+&=-]+", raw)
-        or re.search(rb"%(?![0-9A-Fa-f]{2})", raw)
-    ):
+def _parse_urlencoded(raw):
+    raw = raw.strip(b"\r\n").rstrip(b"&")
+    if not raw or not re.fullmatch(rb"[A-Za-z0-9._~%+&=-]+", raw):
+        raise ValueError("Formato de envio não reconhecido.")
+    if re.search(rb"%(?![0-9A-Fa-f]{2})", raw):
         raise ValueError("Formato de envio não reconhecido.")
     try:
-        parsed = parse_qs(
-            raw.decode("utf-8"), keep_blank_values=True, max_num_fields=16,
-            strict_parsing=legacy, errors="strict",
+        pairs = parse_qsl(
+            raw.decode("ascii"), keep_blank_values=True, max_num_fields=16,
+            strict_parsing=True, encoding="utf-8", errors="strict",
         )
     except (ValueError, UnicodeDecodeError) as error:
         raise ValueError("Formulário incompleto ou com formato inválido.") from error
-    if any(len(values) != 1 for values in parsed.values()):
-        raise ValueError("Campos duplicados.")
-    return {key: values[0] for key, values in parsed.items()}
+    form = {}
+    for key, value in pairs:
+        if key in form:
+            raise ValueError("Campos duplicados.")
+        form[key] = value
+    return form
+
+
+def _parse_text_form(raw):
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode("latin-1")
+    if "\x00" in text or "\r" in text.replace("\r\n", ""):
+        raise ValueError("Formato de envio não reconhecido.")
+    text = text.replace("\r\n", "\n")
+    lines = text.split("\n")
+    while lines and not lines[-1]:
+        lines.pop()
+    if not lines:
+        raise ValueError("Formulário vazio.")
+    form = {}
+    for line in lines:
+        if "=" not in line:
+            raise ValueError("Formulário incompleto ou com formato inválido.")
+        key, value = line.split("=", 1)
+        if not key or key in form:
+            raise ValueError("Campos duplicados ou incompletos.")
+        form[key] = value
+        if len(form) > 16:
+            raise ValueError("Formulário excede o limite de campos.")
+    return form
+
+
+def parse_form(raw, media_type="application/x-www-form-urlencoded"):
+    trimmed = raw.strip(b"\r\n")
+    if media_type == "text/plain":
+        return _parse_text_form(trimmed)
+    if media_type == "application/x-www-form-urlencoded":
+        return _parse_urlencoded(raw)
+    if media_type == "":
+        if b"\n" in trimmed or b"\r" in trimmed:
+            return _parse_text_form(trimmed)
+        return _parse_urlencoded(raw)
+    raise ValueError("Formato de envio não reconhecido.")
 
 
 def validate_legacy_form(form):
@@ -921,31 +993,70 @@ def validate_legacy_form(form):
             raise ValueError("Formulário contém valores inválidos.")
 
 
-def post_response(path, content_type, content_length, raw):
+def _classify_body(media_type, raw):
+    if media_type == "multipart/form-data":
+        return "multipart"
+    if media_type == "application/x-www-form-urlencoded":
+        return "URL-encoded"
+    if media_type == "text/plain":
+        return "texto por linhas"
+    if not media_type:
+        if b"\n" in raw or b"\r" in raw:
+            return "texto por linhas"
+        if b"=" in raw:
+            return "URL-encoded"
+    return "desconhecido"
+
+
+def _log_post_rejection(path, content_type, content_length, user_agent, body_type, error):
+    route = urlsplit(path).path or "/"
+    if not re.fullmatch(r"/[A-Za-z0-9/_-]{0,100}", route):
+        route = "(rota inválida)"
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if not re.fullmatch(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+", media_type):
+        media_type = "(ausente ou inválido)"
+    agent = re.sub(r"[^ -~]", "?", user_agent)[:160]
+    safe_length = content_length[:20] if re.fullmatch(r"[0-9]{1,20}", content_length) else "(inválido)"
+    LOGGER.warning(
+        "POST rejeitado: rota=%s Content-Type=%s Content-Length=%s User-Agent=%s corpo=%s motivo=%s",
+        route, media_type, safe_length, agent, body_type, error,
+    )
+
+
+def post_response(path, content_type, content_length, raw, user_agent=""):
+    body_type = "desconhecido"
     try:
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        body_type = _classify_body(media_type, raw)
         length = int(content_length)
         if not 0 < length <= MAX_BODY or length != len(raw):
             raise ValueError("Tamanho de pedido inválido.")
-        media_type = content_type.split(";", 1)[0].strip().lower()
-        if media_type != "application/x-www-form-urlencoded":
-            logged_type = (
-                media_type if re.fullmatch(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+", media_type)
-                else "(ausente ou inválido)"
-            )
-            LOGGER.warning(
-                "Formulário legado ou não reconhecido: POST %s Content-Type=%s",
-                "/" if path == "/" else "(outra rota)", logged_type[:100],
-            )
         if media_type not in ("application/x-www-form-urlencoded", "", "text/plain"):
             raise ValueError("Formato de envio não reconhecido.")
         if path != "/":
             return 404, page("<h1>Página não encontrada.</h1>"), "text/html; charset=utf-8"
-        legacy = media_type != "application/x-www-form-urlencoded"
-        form = parse_form(raw, legacy=legacy)
+        form = parse_form(raw, media_type)
         with STATE_LOCK:
-            return _process_post(form, legacy)
+            response = _process_post(form, media_type != "application/x-www-form-urlencoded")
+        if response[0] == 400:
+            _log_post_rejection(
+                path, content_type, content_length, user_agent, body_type,
+                "validação do formulário rejeitada",
+            )
+            if "<h1>Nova jornada</h1>" in response[1]:
+                response = (
+                    response[0],
+                    start_page(
+                        "A classe enviada não pôde ser validada. Selecione novamente.",
+                        _selected_class_from_raw(raw),
+                    ),
+                    response[2],
+                )
+        return response
     except ValueError as error:
-        return 400, start_page(str(error)), "text/html; charset=utf-8"
+        _log_post_rejection(path, content_type, content_length, user_agent, body_type, str(error))
+        message = "Seu navegador enviou o formulário em um formato diferente. Tente CONTINUAR novamente."
+        return 400, start_page(message, _selected_class_from_raw(raw)), "text/html; charset=utf-8"
 
 
 def _process_post(form, legacy=False):
@@ -1056,7 +1167,7 @@ class Handler(BaseHTTPRequestHandler):
             raw = b""
         status, content, content_type = post_response(
             self.path, self.headers.get("Content-Type", ""),
-            str(length), raw,
+            str(length), raw, self.headers.get("User-Agent", ""),
         )
         self.respond(status, content, content_type)
 
@@ -1072,6 +1183,8 @@ def response_csp():
 def application(environ, start_response):
     method = environ.get("REQUEST_METHOD", "GET").upper()
     path = environ.get("PATH_INFO", "/")
+    if environ.get("QUERY_STRING"):
+        path += "?" + environ["QUERY_STRING"]
     if method == "GET":
         status, content, content_type = get_response(path)
     elif method == "POST":
@@ -1084,6 +1197,7 @@ def application(environ, start_response):
             raw = b""
         status, content, content_type = post_response(
             path, environ.get("CONTENT_TYPE", ""), content_length, raw,
+            environ.get("HTTP_USER_AGENT", ""),
         )
     else:
         status, content, content_type = (

@@ -64,15 +64,21 @@ TESTES
 - .nojekyll e manifest.json estão presentes.
 
 SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
-- 45 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+- 47 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
 - Formulários URL-encoded foram simulados com cabeçalho normal, charset,
-  Content-Type ausente e text/plain. Os fluxos HTTP modernos e legados cobrem
+  Content-Type ausente, separador final e ordem diferente. Formulários text/plain
+  foram simulados como campos por linhas CRLF e LF, inclusive pela interface WSGI.
+  Os fluxos HTTP modernos e legados cobrem
   classe, atributos, movimentos, habilidade, mercador, inventário, compra,
   equipamento e próximo combate. A interface WSGI também foi exercitada.
+- A escolha de classe agora tem rota GET estritamente limitada a um único índice
+  numérico válido. Testes cobrem classe inicial, intermediária, final e índices
+  inválidos/duplicados; a lista suspensa e o botão foram preservados.
 - Formatos não suportados, dados binários, percentuais malformados, campos
   duplicados, extras ou ausentes e limites de tamanho/campos são rejeitados.
-  Logs de diagnóstico não incluem corpo ou token de sessão.
+  Logs de falha contêm método, rota, Content-Type, tamanho, User-Agent, tipo de
+  corpo e motivo resumido, nunca o corpo ou token de sessão.
 - O Content-Type enviado pelo B40 é desconhecido; a correção é uma tentativa
   baseada no relato, não uma confirmação de compatibilidade no aparelho.
 - Testes conferem player de música em Configurações e cena ASCII para cada região,

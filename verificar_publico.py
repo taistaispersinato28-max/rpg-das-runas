@@ -33,11 +33,13 @@ class Forms(HTMLParser):
             self.current = None
 
 
-def request(url, data=None, legacy=False):
-    body = None if data is None else urlencode(data).encode("utf-8")
+def request(url, data=None, legacy=False, content_type=None, raw=None):
+    body = raw if raw is not None else (None if data is None else urlencode(data).encode("utf-8"))
     headers = {"User-Agent": "RPG-das-Runas-verificacao/1.0"}
     if legacy:
         headers["Content-Type"] = ""
+    elif content_type is not None:
+        headers["Content-Type"] = content_type
     req = Request(url, data=body, headers=headers)
     with urlopen(req, timeout=90) as response:
         return response.read().decode("utf-8")
@@ -75,14 +77,21 @@ def check(portal, campaign):
         raise ValueError("A rota de saúde não respondeu ok.")
     if 'href="/new-game">JOGAR' not in request(campaign):
         raise ValueError("Menu da campanha não encontrado.")
-    if "Agricultor" not in request(urljoin(campaign, "/new-game")):
+    new_game = request(urljoin(campaign, "/new-game"))
+    if "Agricultor" not in new_game:
         raise ValueError("Seleção de classe não encontrada.")
+    if '<form method="get" action="/choose">' not in new_game:
+        raise ValueError("O seletor não usa a rota de compatibilidade.")
 
     root = urljoin(campaign, "/")
-    legacy_html = request(root, {"action": "choose", "class": "0"}, legacy=True)
-    if "Classe selecionada: Agricultor" not in legacy_html:
-        raise ValueError("Seleção pública com Content-Type vazio não foi aceita.")
-    html = request(root, {"action": "choose", "class": "0"})
+    for form_body, content_type in (
+        (b"action=choose&class=0", ""),
+        (b"action=choose\r\nclass=0\r\n", "text/plain"),
+    ):
+        legacy_html = request(root, raw=form_body, content_type=content_type)
+        if "Classe selecionada: Agricultor" not in legacy_html:
+            raise ValueError("Seleção pública com formulário legado não foi aceita.")
+    html = request(urljoin(campaign, "/choose?class=0"))
     for _ in range(6):
         form = form_for(html, "adjust_initial")
         form["change"] = "FOR:1"

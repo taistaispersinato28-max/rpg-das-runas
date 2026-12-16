@@ -7,7 +7,7 @@ import re
 import threading
 import unittest
 from http.server import HTTPServer
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from unittest.mock import patch
 
 import game_data
@@ -265,7 +265,11 @@ class ServerTests(unittest.TestCase):
 
     def post(self, data):
         headers = {} if self.content_type is None else {"Content-Type": self.content_type}
-        self.conn.request("POST", "/", urlencode(data), headers)
+        if self.content_type and self.content_type.split(";", 1)[0].strip().lower() == "text/plain":
+            body = "\r\n".join(f"{key}={value}" for key, value in data.items()) + "\r\n"
+        else:
+            body = urlencode(data)
+        self.conn.request("POST", "/", body, headers)
         response = self.conn.getresponse()
         return response.status, response.read().decode()
 
@@ -304,11 +308,13 @@ class ServerTests(unittest.TestCase):
         response = self.conn.getresponse()
         return response.status, response.getheader("Content-Type"), response.read()
 
-    def wsgi_request(self, method, path, data=None):
-        raw = urlencode(data or {}).encode("utf-8")
+    def wsgi_request(self, method, path, data=None, raw=None):
+        raw = urlencode(data or {}).encode("utf-8") if raw is None else raw
+        parsed_path = urlsplit(path)
         environ = {
             "REQUEST_METHOD": method,
-            "PATH_INFO": path,
+            "PATH_INFO": parsed_path.path,
+            "QUERY_STRING": parsed_path.query,
             "CONTENT_TYPE": self.content_type or "",
             "CONTENT_LENGTH": str(len(raw)),
             "wsgi.input": BytesIO(raw),
@@ -355,7 +361,7 @@ class ServerTests(unittest.TestCase):
         with patch.dict(os.environ, {"GAME_URL": campaign}):
             menu = gerar.game_entry_links()
 
-        def local_request(url, data=None, legacy=False):
+        def local_request(url, data=None, legacy=False, content_type=None, raw=None):
             if url == portal:
                 return menu
             if url == portal + "classes.html":
@@ -369,6 +375,11 @@ class ServerTests(unittest.TestCase):
                     status, html = self.post(data)
                 finally:
                     self.content_type = previous_content_type
+            elif raw is not None:
+                status, body, _ = servidor.post_response(
+                    "/", content_type or "", str(len(raw)), raw,
+                )
+                html = body
             else:
                 status, _, body = self.get("/" + url[len(campaign):])
                 html = body.decode("utf-8")
@@ -445,7 +456,7 @@ class ServerTests(unittest.TestCase):
 
     def test_legacy_http_campaign_journey(self):
         for content_type in (None, "text/plain; charset=ISO-8859-1"):
-            with self.subTest(content_type=content_type), self.assertLogs("servidor", level="WARNING"):
+            with self.subTest(content_type=content_type):
                 servidor.SESSIONS.clear()
                 self.content_type = content_type
                 self.campaign_journey()
@@ -676,22 +687,101 @@ class ServerTests(unittest.TestCase):
         for content_type in (
             "application/x-www-form-urlencoded",
             "Application/X-Www-Form-Urlencoded; charset=UTF-8",
-            None,
-            "Text/Plain; charset=windows-1252",
         ):
             with self.subTest(content_type=content_type):
                 self.content_type = content_type
                 status, html = self.post({"action": "choose", "class": "0"})
                 self.assertEqual(status, 200)
                 self.assertIn("Classe selecionada: Agricultor", html)
-                status, _, html = self.wsgi_request("POST", "/", {"action": "choose", "class": "0"})
+        for content_type, raw in (
+            (None, b"action=choose&class=0"),
+            ("text/plain; charset=windows-1252", b"action=choose\r\nclass=0\r\n"),
+            ("text/plain", b"class=0\naction=choose\n"),
+            ("application/x-www-form-urlencoded", b"class=0&action=choose&"),
+            ("", b"\r\naction=choose&class=0\r\n"),
+        ):
+            with self.subTest(content_type=content_type, raw=raw):
+                status, html, _ = servidor.post_response(
+                    "/", content_type or "", str(len(raw)), raw,
+                )
                 self.assertEqual(status, 200)
                 self.assertIn("Classe selecionada: Agricultor", html)
+        self.content_type = "text/plain"
+        status, _, html = self.wsgi_request(
+            "POST", "/", raw=b"action=choose\r\nclass=0\r\n",
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("Classe selecionada: Agricultor", html)
+        for class_index in (0, len(game_data.CLASSES) // 2, len(game_data.CLASSES) - 1):
+            raw = f"action=choose&class={class_index}".encode()
+            status, html, _ = servidor.post_response("/", "", str(len(raw)), raw)
+            self.assertEqual(status, 200)
+            self.assertIn(
+                f'Classe selecionada: {game_data.CLASSES[class_index][0]}', html,
+            )
+            status, _, html = self.wsgi_request("GET", f"/choose?class={class_index}")
+            self.assertEqual(status, 200)
+            self.assertIn(
+                f'Classe selecionada: {game_data.CLASSES[class_index][0]}', html,
+            )
+            status, _, html = self.get(f"/choose?class={class_index}")
+            self.assertEqual(status, 200)
+            self.assertIn(
+                f'Classe selecionada: {game_data.CLASSES[class_index][0]}', html.decode(),
+            )
+            status, html, content_type = servidor.get_response(f"/choose?class={class_index}")
+            self.assertEqual((status, content_type), (200, "text/html; charset=utf-8"))
+            self.assertIn(
+                f'Classe selecionada: {game_data.CLASSES[class_index][0]}', html,
+            )
+        self.assertIn(
+            '<form method="get" action="/choose">',
+            servidor.start_page(),
+        )
         self.assertFalse(servidor.SESSIONS)
+
+    def test_bad_class_and_invalid_request_sizes_are_friendly(self):
+        for value in ("-1", str(len(game_data.CLASSES)), "x"):
+            raw = f"action=choose&class={value}".encode()
+            status, html, _ = servidor.post_response("/", "", str(len(raw)), raw)
+            self.assertEqual(status, 400)
+            self.assertNotIn("Traceback", html)
+        raw = b"action=choose&class=1&"
+        with self.assertLogs("servidor", level="WARNING") as logs:
+            status, html, _ = servidor.post_response(
+                "/", "text/plain", str(len(raw)), raw, "Legacy-Browser/1.0",
+            )
+        self.assertEqual(status, 400)
+        self.assertIn('option value="1" selected', html)
+        self.assertIn("Content-Length=", logs.output[0])
+        self.assertIn("User-Agent=Legacy-Browser/1.0", logs.output[0])
+        for length, raw in (("0", b""), ("10", b"action=choose")):
+            status, html, _ = servidor.post_response("/", "", length, raw)
+            self.assertEqual(status, 400)
+            self.assertIn("formulário em um formato diferente", html)
+        for path in ("/choose", "/choose?class=-1", "/choose?class=50", "/choose?class=x",
+                     "/choose?class=0&class=1"):
+            status, html, _ = servidor.get_response(path)
+            self.assertEqual(status, 400)
+            self.assertIn("Classe inválida", html)
+
+    def test_legacy_parser_rejects_duplicate_or_malformed_text_fields(self):
+        cases = (
+            ("text/plain", b"action=choose\nclass=0\nclass=1"),
+            ("text/plain", b"action=choose\nclass"),
+            ("text/plain", b"action=choose\nclass=0\nunknown=1"),
+            ("", b"action=choose&class=0&class=1"),
+        )
+        for content_type, raw in cases:
+            with self.subTest(content_type=content_type, raw=raw):
+                status, _, _ = servidor.post_response(
+                    "/", content_type, str(len(raw)), raw,
+                )
+                self.assertEqual(status, 400)
 
     def test_rejects_malformed_legacy_forms_and_unsupported_types(self):
         cases = (
-            ("multipart/form-data; boundary=example", b"action=choose&class=0"),
+            ("multipart/form-data; boundary=example", b"--boundary\r\n"),
             ("application/json", b'{"action":"choose","class":"0"}'),
             ("text/plain", b"texto qualquer"),
             ("text/plain", b"action=choose&class=0&unknown=x"),
@@ -726,7 +816,7 @@ class ServerTests(unittest.TestCase):
             status, _, _ = servidor.post_response("/", "text/plain; charset=UTF-8", str(len(body)), body)
         self.assertEqual(status, 400)
         self.assertEqual((session.revision, session.selected), (0, None))
-        self.assertIn("POST / Content-Type=text/plain", logs.output[0])
+        self.assertIn("POST rejeitado: rota=/ Content-Type=text/plain", logs.output[0])
         self.assertNotIn(token, logs.output[0])
         self.assertNotIn("private", logs.output[0])
         self.content_type = None
