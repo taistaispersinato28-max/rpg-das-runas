@@ -2,7 +2,7 @@ RELATÓRIO DE TESTES — RPG DAS RUNAS
 Data da geração: 17/12/2026
 
 ESCOPO: TUTORIAL HTML ESTÁTICO GERADO E TESTES AUTOMATIZADOS DO SERVIDOR DA CAMPANHA PYTHON.
-RESULTADO GERAL: TESTES LOCAIS DO TUTORIAL E DA CAMPANHA APROVADOS; VERIFICAÇÃO PÚBLICA EXECUTADA PELO WORKFLOW APÓS O DEPLOY; TESTE FÍSICO NO APARELHO-CLONE PENDENTE
+RESULTADO GERAL: TESTES LOCAIS DO TUTORIAL E DA CAMPANHA APROVADOS; PAGES PUBLICADO; O TESTE PÚBLICO DETECTOU QUE O RENDER AINDA NÃO SERVE A NAVEGAÇÃO GET NOVA; TESTE FÍSICO NO APARELHO-CLONE PENDENTE
 
 CONTEÚDO
 - 50 classes.
@@ -126,6 +126,11 @@ SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
   distribuídos, criação de ficha, retratos do jogador/inimigo, troca inválida
   sem alteração de HP/tabuleiro/turno e uma jogada válida; consulte o resultado
   no Actions após a publicação.
+- No workflow 50024376604, build e deploy do Pages passaram, mas `public-check`
+  falhou porque a tela pública da batalha não satisfez a verificação de links GET
+  para Inventário/Habilidades. O HTML gerado localmente não tem formulários POST
+  nas telas de sessão; o Render aparenta ainda servir uma versão anterior. A
+  correção está no GitHub, mas a atualização do serviço Render não foi confirmada.
 - Navegador em 240x320: o menu e o combate mantiveram 240 px de largura; uma
   troca inválida não alterou HP/tabuleiro e uma troca válida resolveu o combate.
 - Chromium local em 240x320: fluxo real do seletor, ficha e início de batalha;
