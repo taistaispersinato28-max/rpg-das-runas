@@ -36,7 +36,6 @@ STATS = ("FOR", "AGI", "VIG", "INT", "ESP")
 LEGACY_FIELDS = {
     "choose": ({"class"}, set()),
     "adjust_initial": ({"class", *STATS, "change"}, set()),
-    "start": ({"class"}, {*STATS, "save_remaining"}),
     "select": ({"token", "revision", "position"}, set()),
     "move": ({"token", "revision", "direction"}, {"wildcard_choice"}),
     "skill": ({"token", "revision"}, set()),
@@ -54,7 +53,6 @@ LEGACY_FIELDS = {
 LEGACY_VALUE_PATTERNS = {
     "class": r"[0-9]{1,3}",
     **{stat: r"[ \t]*-?[0-9]{0,3}[ \t]*" for stat in STATS},
-    "save_remaining": r"1",
     "change": r"(?:FOR|AGI|VIG|INT|ESP):(?:-1|1)",
     "token": r"[A-Za-z0-9_-]{43}",
     "revision": r"[0-9]{1,20}",
@@ -387,8 +385,10 @@ def class_page(class_index, distribution=None, message=""):
         or any(not isinstance(value, int) or not 0 <= value <= 999 for value in distribution)
     ):
         raise ValueError("Distribuição inicial inválida.")
-    remaining = points - sum(distribution)
-    fields = ""
+    used = sum(distribution)
+    remaining = points - used
+    values = game_rules.calculate_stats(base, distribution)
+    fields = '<table><tr><th>Atributo</th><th>Base</th><th>Total</th><th>Livres</th></tr>'
     for index, stat in enumerate(stats):
         def adjustment_link(delta, label):
             query = urlencode({
@@ -411,44 +411,36 @@ def class_page(class_index, distribution=None, message=""):
             if remaining <= 0 else adjustment_link(1, "+")
         )
         fields += (
-            '<p>'
-            f'<label>{stat} (base {base[index]}): {base[index] + distribution[index]} '
-            f'(+{distribution[index]})</label> {minus}{plus}'
-            '</p>'
+            f'<tr><td>{stat}</td><td>{base[index]}</td>'
+            f'<td>{base[index] + distribution[index]}</td>'
+            f'<td>{minus}{plus}</td></tr>'
         )
-    start_fields = "".join(
-        f'<input type="hidden" name="{stat}" value="{distribution[index]}">'
-        for index, stat in enumerate(stats)
-    )
-    start_disabled = " disabled" if remaining != 0 else ""
+    fields += "</table>"
     starter = SKILLS[f"skill:{class_index}:0"]
     notice = f'<p class="notice">{escape(message)}</p>' if message else ""
-    if remaining < 0:
-        points_label = f'<p>Pontos excedidos: {-remaining} de {points}.</p>'
-    else:
-        points_label = f'<p>Pontos restantes: {remaining} de {points}.</p>'
-    save_option = ""
-    if remaining > 0:
-        save_option = (
-            '<form method="post" action="/">'
-            '<input type="hidden" name="action" value="start">'
-            f'<input type="hidden" name="class" value="{class_index}">'
-            f'{start_fields}<input type="hidden" name="save_remaining" value="1">'
-            '<p><button type="submit">COMEÇAR E GUARDAR PONTOS RESTANTES</button></p></form>'
+    points_label = f'<p><b>Pontos livres:</b> {remaining} de {points}</p>'
+    start_link = ""
+    if remaining == 0:
+        start_query = urlencode({
+            "class": class_index,
+            **dict(zip(stats, distribution)),
+        })
+        start_link = (
+            '<p><b><a class="menu" href="/start?'
+            f'{escape(start_query, quote=True)}">COMEÇAR A AVENTURA</a></b></p>'
         )
     return page(
         f'<h1>Classe selecionada: {escape(name)}</h1>'
         f'{notice}'
-        f'<p>{escape(description)}</p>{gerar.ascii_player(class_index, name)}'
+        f'<p>{escape(description)}</p>'
         f'<p>Arma inicial: {escape(weapon)}. Habilidade: {escape(starter["name"])}.</p>'
         f'{points_label}'
-        '<p>Distribua os pontos com os controles de mais e menos.</p>'
+        '<p>Distribua todos os pontos com os controles de mais e menos.</p>'
         f'{fields}'
-        '<form method="post" action="/">'
-        '<input type="hidden" name="action" value="start">'
-        f'<input type="hidden" name="class" value="{class_index}">'
-        f'{start_fields}<p><button type="submit"{start_disabled}>COMEÇAR</button></p></form>'
-        f'{save_option}'
+        f"<p>HP máximo: {values['hp_max']} | Ataque: {values['attack']} | "
+        f"Escudo: {values['shield_power']} | Cura: {values['healing']} | "
+        f"Golpe de Mana: {values['special_damage']}</p>"
+        f'{start_link}'
         '<p><a href="/">Escolher outra classe</a></p>'
     )
 
@@ -532,7 +524,6 @@ def battle_page(token, session, notice=""):
         f'<p>HP: {state.hp}/{state.hp_max} | Escudo {state.shield} | Mana {state.mana}% | '
         f'XP {session.xp}/{xp_for_next_level(session.level)} | {session.coins} moedas</p>'
         f'<p>FOR {stats[0]} AGI {stats[1]} VIG {stats[2]} INT {stats[3]} ESP {stats[4]}</p>'
-        f'<p>Pontos de atributo guardados: {session.attribute_points}</p>'
         f'<p>Arma: {escape(weapon_name)} | Dano A: {values["attack"]} | '
         f'Habilidade: {escape(skill["name"])} | Efeitos: {escape(status_text)}</p></div>'
         f'<p>Região: {escape(enemy["region"])} — {escape(region_description)}</p>'
@@ -944,8 +935,201 @@ def start_next_battle(session):
     session.shop_offers = ()
 
 
+def start_response(query):
+    try:
+        if not query or len(query) > 512:
+            raise ValueError("Pedido de início inválido.")
+        pairs = parse_qsl(
+            query, keep_blank_values=True, max_num_fields=6,
+            strict_parsing=True, encoding="utf-8", errors="strict",
+        )
+        if len(pairs) != 6 or len({key for key, _ in pairs}) != 6:
+            raise ValueError("Pedido de início incompleto.")
+        form = dict(pairs)
+        if set(form) != {"class", *STATS}:
+            raise ValueError("Pedido de início incompleto.")
+        if not re.fullmatch(r"[0-9]{1,2}", form["class"]):
+            raise ValueError("Classe inválida.")
+        class_index = int(form["class"])
+        if not 0 <= class_index < len(game_data.CLASSES):
+            raise ValueError("Classe inválida.")
+        if any(not re.fullmatch(r"[0-9]{1,3}", form[stat]) for stat in STATS):
+            raise ValueError("Distribuição inválida.")
+        distribution = tuple(int(form[stat]) for stat in STATS)
+        if any(value < 0 for value in distribution):
+            raise ValueError("Distribuição inválida.")
+        points = gerar.class_points(game_data.CLASSES[class_index][0])
+        if sum(distribution) != points:
+            if sum(distribution) < points:
+                raise ValueError(
+                    f"Faltam {points - sum(distribution)} pontos. Distribua todos os pontos."
+                )
+            raise ValueError(
+                f"A distribuição excede os pontos disponíveis em {sum(distribution) - points}."
+            )
+        if len(SESSIONS) >= MAX_SESSIONS:
+            raise ValueError("Limite de sessões atingido; tente mais tarde.")
+        session = new_session(class_index, distribution)
+        token = secrets.token_urlsafe(32)
+        SESSIONS[token] = session
+        return 200, session_page(token, session), "text/html; charset=utf-8"
+    except ValueError as error:
+        message = str(error)
+        try:
+            class_index = int(dict(parse_qsl(query, keep_blank_values=True)).get("class", "-1"))
+            if 0 <= class_index < len(game_data.CLASSES):
+                values = []
+                form = dict(parse_qsl(query, keep_blank_values=True))
+                invalid = False
+                for stat in STATS:
+                    raw = form.get(stat, "")
+                    if re.fullmatch(r"[0-9]{1,3}", raw):
+                        values.append(int(raw))
+                    else:
+                        values.append(0)
+                        invalid = True
+                distribution = tuple(values)
+                if invalid:
+                    message = "A distribuição contém valores inválidos. Corrija os atributos."
+                return 400, class_page(class_index, distribution, message), "text/html; charset=utf-8"
+        except (ValueError, TypeError):
+            pass
+        return 400, start_page(message), "text/html; charset=utf-8"
+
+
+def tutorial_response(query):
+    try:
+        pairs = parse_qsl(query, keep_blank_values=True, max_num_fields=9, strict_parsing=True)
+        form = dict(pairs)
+        required = {"class", "stage", "position", *STATS}
+        if set(form) != required and set(form) != required | {"direction"}:
+            raise ValueError("Pedido do tutorial inválido.")
+        class_index = int(form["class"])
+        stage = int(form["stage"])
+        position = int(form["position"])
+        if not 0 <= class_index < len(game_data.CLASSES):
+            raise ValueError("Classe inválida.")
+        if stage not in range(1, 7):
+            raise ValueError("Etapa inválida.")
+        if any(not re.fullmatch(r"[0-9]{1,3}", form[stat]) for stat in STATS):
+            raise ValueError("Distribuição inválida.")
+        distribution = tuple(int(form[stat]) for stat in STATS)
+        if sum(distribution) != gerar.class_points(game_data.CLASSES[class_index][0]):
+            raise ValueError("Distribuição do tutorial incompleta.")
+        board = game_rules.make_board(
+            game_rules.STAGE_RUNES[stage - 1], class_index * 100 + stage
+        )[0]
+        size = 4
+        notice = ""
+        if "direction" in form:
+            direction = form["direction"]
+            if not 0 <= position < size * size:
+                raise ValueError("Peça inválida.")
+            swapped, groups = game_rules.attempt_move(board, position, direction)
+            if not groups:
+                notice = "Combinação inválida. Nenhuma peça foi movida."
+            elif stage == 6:
+                return 200, tutorial_page(
+                    class_index, distribution, stage, position, board,
+                    "Combinação válida. Vitória alcançada.",
+                ), "text/html; charset=utf-8"
+            else:
+                stage += 1
+                board = game_rules.make_board(
+                    game_rules.STAGE_RUNES[stage - 1], class_index * 100 + stage
+                )[0]
+                notice = "Combinação válida."
+        name, _, weapon, base, _, _ = game_data.CLASSES[class_index]
+        values = game_rules.calculate_stats(base, distribution)
+        return 200, tutorial_page(
+            class_index, distribution, stage, position if "position" in form else None,
+            board, notice,
+        ), "text/html; charset=utf-8"
+    except (ValueError, KeyError):
+        return 400, page("<h1>Etapa do tutorial inválida.</h1>"), "text/html; charset=utf-8"
+
+
+def tutorial_page(class_index, distribution, stage, selected, board, notice=""):
+    name, _, _, base, _, _ = game_data.CLASSES[class_index]
+    rune = game_rules.STAGE_RUNES[stage - 1]
+    values = game_rules.calculate_stats(base, distribution)
+    message = f'<p class="notice">{escape(notice)}</p>' if notice else ""
+    body = (
+        f'<h1>Tutorial - {escape(name)}</h1>'
+        f'<p>Etapa {stage}/6 - Runa {rune}</p>'
+        f'<p>HP: {values["hp_max"]} | Escudo: {values["shield_power"]} | '
+        f'Mana: {values["mana"] if "mana" in values else 0}%</p>{message}'
+        '<p>Selecione uma peça:</p><table class="tabuleiro"><tbody>'
+    )
+    for row in range(4):
+        body += "<tr>"
+        for col in range(4):
+            pos = row * 4 + col
+            highlight = ' class="selected"' if pos == selected else ""
+            query = urlencode({
+                "class": class_index,
+                **dict(zip(STATS, distribution)),
+                "stage": stage,
+                "position": pos,
+            })
+            body += (
+                f'<td><a{highlight} href="/tutorial?{escape(query, quote=True)}">'
+                f'{board[pos]}</a></td>'
+            )
+        body += "</tr>"
+    body += "</tbody></table>"
+    if selected is not None and 0 <= selected < 16:
+        body += f'<p>Runa {board[selected]} - linha {selected // 4 + 1}, '
+        body += f"coluna {selected % 4 + 1}</p>"
+        body += '<div class="directions-pad">'
+        body += '<div class="direction-row vertical-row"><span class="direction-empty"></span>'
+        up = game_rules.adjacent_position(selected, "up")
+        if up is None:
+            body += '<span class="direction-disabled">-</span>'
+        else:
+            body += tutorial_direction_link(class_index, distribution, stage, selected, "up", "^")
+        body += '<span class="direction-empty"></span></div>'
+        body += '<div class="direction-row horizontal-row">'
+        left = game_rules.adjacent_position(selected, "left")
+        right = game_rules.adjacent_position(selected, "right")
+        if left is None:
+            body += '<span class="direction-disabled">-</span>'
+        else:
+            body += tutorial_direction_link(class_index, distribution, stage, selected, "left", "&lt;")
+        body += '<span class="direction-empty"></span>'
+        if right is None:
+            body += '<span class="direction-disabled">-</span>'
+        else:
+            body += tutorial_direction_link(class_index, distribution, stage, selected, "right", "&gt;")
+        body += "</div>"
+        body += '<div class="direction-row vertical-row"><span class="direction-empty"></span>'
+        down = game_rules.adjacent_position(selected, "down")
+        if down is None:
+            body += '<span class="direction-disabled">-</span>'
+        else:
+            body += tutorial_direction_link(class_index, distribution, stage, selected, "down", "v")
+        body += '<span class="direction-empty"></span></div></div>'
+    body += '<p><a href="/new-game">Nova partida</a></p>'
+    return page(body)
+
+
+def tutorial_direction_link(class_index, distribution, stage, position, direction, mark):
+    query = urlencode({
+        "class": class_index,
+        **dict(zip(STATS, distribution)),
+        "stage": stage,
+        "position": position,
+        "direction": direction,
+    })
+    return f'<a href="/tutorial?{escape(query, quote=True)}">{mark}</a>'
+
+
 def get_response(path):
     request_path = urlsplit(path)
+    if request_path.path == "/start":
+        return start_response(request_path.query)
+    if request_path.path == "/tutorial":
+        return tutorial_response(request_path.query)
     if request_path.path == "/adjust-initial":
         return adjust_initial_response(request_path.query)
     if request_path.path == "/choose":
@@ -1235,35 +1419,21 @@ def _process_post(form, legacy=False):
             class_index = int(form.get("class", "-1"))
             if not 0 <= class_index < len(game_data.CLASSES):
                 raise ValueError("Classe inválida.")
-            distribution = parse_initial_distribution(form)
-            points = gerar.class_points(game_data.CLASSES[class_index][0])
-            if sum(distribution) > points:
-                raise ValueError("A distribuição excede os pontos disponíveis.")
-            remaining = points - sum(distribution)
-            save_remaining = form.get("save_remaining", "") == "1"
-            if form.get("save_remaining", "") not in ("", "1"):
-                raise ValueError("Opção para guardar pontos inválida.")
-            if remaining and not save_remaining:
-                return (
-                    400,
-                    class_page(
-                        class_index, distribution,
-                        f"Faltam {remaining} pontos. Distribua-os ou escolha "
-                        "COMEÇAR E GUARDAR PONTOS RESTANTES.",
-                    ),
-                    "text/html; charset=utf-8",
-                )
-            if len(SESSIONS) >= MAX_SESSIONS:
-                return (
-                    503,
-                    class_page(class_index, distribution, "Limite de sessões atingido; tente mais tarde."),
-                    "text/html; charset=utf-8",
-                )
-            session = new_session(
-                class_index,
-                distribution,
-                remaining if save_remaining else 0,
+            distribution = tuple(
+                int(form.get(stat, "-1")) for stat in STATS
             )
+            if any(value < 0 for value in distribution):
+                raise ValueError("Distribuição inválida.")
+            points = gerar.class_points(game_data.CLASSES[class_index][0])
+            if sum(distribution) != points:
+                if sum(distribution) < points:
+                    raise ValueError(
+                        f"Faltam {points - sum(distribution)} pontos. Distribua todos os pontos."
+                    )
+                raise ValueError(
+                    f"A distribuição excede os pontos disponíveis em {sum(distribution) - points}."
+                )
+            session = new_session(class_index, distribution)
             token = secrets.token_urlsafe(32)
             SESSIONS[token] = session
         else:
@@ -1303,10 +1473,7 @@ def _process_post(form, legacy=False):
                     if total > points:
                         message = f"A distribuição excede os pontos disponíveis em {total - points}."
                     else:
-                        message = (
-                            f"Faltam {points - total} pontos. Distribua-os ou escolha "
-                            "COMEÇAR E GUARDAR PONTOS RESTANTES."
-                        )
+                        message = f"Faltam {points - total} pontos. Distribua todos os pontos."
                 return 400, class_page(class_index, distribution, message), "text/html; charset=utf-8"
         return 400, start_page(message), "text/html; charset=utf-8"
 

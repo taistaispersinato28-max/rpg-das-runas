@@ -23,7 +23,7 @@ CONTEÚDO
 - Bonecos ASCII distintos por tipo de classe e inimigo.
 - Interface conferida em viewport de 240x320 pixels.
 - Estados de combate separados por turno e ação explícita de Golpe de Mana.
-- Seleção de casas por rádio HTML nativo, com foco visível e sem `<details>` ou JavaScript.
+- Seleção de casas por links HTML explícitos, com pad de setas sem radio, `<details>` ou JavaScript.
 - Compasso ASCII fixo em quatro posições; direções fora do tabuleiro aparecem desativadas e sem link.
 - Player de áudio nativo com `loop`, sem autoplay, disponível também em Configurações.
 - Cenas ASCII e descrições curtas para as dez regiões da campanha dinâmica.
@@ -64,7 +64,7 @@ TESTES
 - .nojekyll e manifest.json estão presentes.
 
 SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
-- 53 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+- 54 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
 - Formulários URL-encoded foram simulados com cabeçalho normal, charset,
   Content-Type ausente, separador final e ordem diferente. Formulários text/plain
@@ -80,9 +80,8 @@ SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
   ausência de sessão antes de COMEÇAR e correspondência entre os pontos escolhidos
   e os atributos da sessão iniciada.
 - O início preserva a classe e os valores válidos em fichas incompletas, ausentes,
-  vazias, inválidas ou excedidas; só cria sessão depois de completar a distribuição
-  ou escolher explicitamente guardar o saldo. Testes verificam o saldo na sessão,
-  sua liberação para alocação após vitória e o fluxo nas 50 classes.
+  vazias, inválidas ou excedidas; só cria sessão por `/start` depois de completar
+  exatamente todos os pontos. Não existe opção de guardar pontos iniciais.
 - O parser legado aceita `change=FOR:1` e `change=FOR:-1`, sem relaxar a lista
   de campos nem os padrões por ação; testes cobrem URL-encoded, `text/plain`
   em pares e linhas CRLF/LF, Content-Type ausente e dados duplicados/inválidos.
@@ -110,7 +109,7 @@ SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
 - Smoke test local via Waitress: /health e menu responderam HTTP 200; cabeçalhos
   de segurança foram enviados; formulários HTML funcionaram sem JavaScript.
 - A verificação pública do workflow testa o link do portal, /health, seleção
-  com Content-Type vazio, início com pontos restantes guardados, criação de ficha,
+  com Content-Type vazio, início GET com 100% dos pontos distribuídos, criação de ficha,
   retratos do jogador/inimigo, troca inválida sem alteração de HP/tabuleiro/turno
   e uma jogada válida; consulte o resultado no Actions após
   a publicação.
@@ -152,5 +151,5 @@ LIMITES DO TUTORIAL ESTÁTICO
 - As habilidades além de Golpe de Mana permanecem catalogadas.
 - Cascatas, runas especiais e tabuleiros maiores permanecem planejados.
 - Não foi possível testar no aparelho-clone nem em seu navegador antigo; a compatibilidade precisa ser confirmada no dispositivo real.
-- A seleção depende do seletor CSS `:checked` e a mensagem de erro de `:target`; navegadores antigos sem esses recursos ainda precisam ser avaliados.
+- A seleção não depende do seletor CSS `:checked`; links explícitos e a rota `/tutorial` precisam ser validados no aparelho-clone/B40.
 - O navegador de teste confirmou a execução e o loop do MP3, mas a audição percebida pelo usuário e o MIME do Pages dependem de validação externa/dispositivo.

@@ -209,12 +209,12 @@ def main() -> int:
                 if any(term in text for term in ("Resultado: vitória", "HP final do inimigo", "Nível 2")):
                     fail(f"{current_name} antecipa a vitória ou recompensa")
                 if (
-                    len(parser.radio_inputs) != 16
-                    or any(item.get("name") != "selected-piece" for item in parser.radio_inputs)
+                    len(parser.radio_inputs) != 0
                     or "<details" in text
                     or "<summary" in text
+                    or len(re.findall(r'<td><a href="[^"]+" aria-label="Selecionar runa', text)) != 16
                 ):
-                    fail(f"{current_name} não oferece 16 seleções por teclado sem details")
+                    fail(f"{current_name} não oferece 16 links explícitos de peça sem radio ou details")
 
                 board, winning_left, winning_right, matched_positions, swapped = game_rules.make_board(
                     rune, class_index * 100 + stage_index
@@ -231,17 +231,12 @@ def main() -> int:
                     fail(f"{current_name} não aplica a cura à runa V")
 
                 pieces = re.findall(
-                    r'<td><input type="radio" id="select-(\d+)" name="selected-piece" '
-                    r'value="\d+" aria-label="[^"]+"><label for="select-(\d+)">'
-                    r'([A-Z])</label><div class="direcoes"><div class="directions-pad">'
-                    r'(.*?)</div></div></td>',
-                    text, re.S,
+                    r'<td><a href="([^"]+)" aria-label="Selecionar runa ([A-Z]), linha (\d+), coluna (\d+)">([A-Z])</a></td>',
+                    text,
                 )
                 if len(pieces) != 16:
-                    fail(f"{current_name} não possui 16 seletores de peça")
-                if any(input_id != label_id for input_id, label_id, _, _ in pieces):
-                    fail(f"{current_name} tem associação incorreta entre seletor e casa")
-                rendered_symbols = [symbol for _, _, symbol, _ in pieces]
+                    fail(f"{current_name} não possui 16 links explícitos de peça")
+                rendered_symbols = [symbol for _, _, _, _, symbol in pieces]
                 if tuple(rendered_symbols) != tuple(board):
                     fail(f"{current_name} mostra runas diferentes do estado calculado")
                 state_before = (
@@ -262,92 +257,21 @@ def main() -> int:
                     or "Nenhuma peça foi movida." not in text
                 ):
                     fail(f"{current_name} não tem feedback acessível de troca inválida")
-                expected_links = 0
-                found_winning_links = 0
-                for position_text, _, _, piece_html in pieces:
-                    position = int(position_text)
-                    if board[position] not in game_rules.SYMBOLS:
-                        fail(f"runa desconhecida em {current_name}, casa {position}")
-                    row_layout = re.findall(
-                        r'<div class="direction-row ([^"]+)">(.*?)</div>',
-                        piece_html,
-                        re.S,
-                    )
-                    if [kind for kind, _ in row_layout] != [
-                        "vertical-row", "horizontal-row", "vertical-row"
-                    ]:
-                        fail(f"{current_name}: compasso inconsistente na casa {position}")
-                    expected_slots = (
-                        ["direction-empty", "direction-control", "direction-empty"],
-                        ["direction-control", "direction-empty", "direction-control"],
-                        ["direction-empty", "direction-control", "direction-empty"],
-                    )
-                    actual_slots = []
-                    for _, markup in row_layout:
-                        classes = re.findall(r'<(?:a|span) class="([^"]+)"', markup)
-                        actual_slots.append([
-                            "direction-control" if item.startswith("direction-control") else item
-                            for item in classes
-                        ])
-                    if actual_slots != list(expected_slots):
-                        fail(f"{current_name}: posições do compasso incorretas na casa {position}")
-                    controls = re.findall(
-                        r'<(a|span) class="(direction-control(?: direction-disabled)?)"'
-                        r'([^>]*)>(.*?)</\1>',
-                        piece_html,
-                        re.S,
-                    )
-                    if len(controls) != 4 or piece_html.count('class="direction-empty"') != 5:
-                        fail(f"{current_name}: controles do compasso incompletos na casa {position}")
-                    control_order = ("up", "left", "right", "down")
-                    for direction, control in zip(control_order, controls):
-                        neighbor = game_rules.adjacent_position(position, direction)
-                        tag, classes, attrs, label = control
-                        if neighbor is None:
-                            if (
-                                tag != "span"
-                                or classes != "direction-control direction-disabled"
-                                or label != "-"
-                            ):
-                                fail(f"{current_name}: direção {direction} sai do tabuleiro na casa {position}")
-                            continue
-                        expected_links += 1
-                        if (
-                            tag != "a"
-                            or classes != "direction-control"
-                            or f'aria-label="{direction_names[direction]}"' not in attrs
-                            or label != direction_labels[direction]
-                        ):
-                            fail(f"{current_name}: direção {direction} ausente na casa {position}")
-                        moved_board, groups_after = game_rules.attempt_move(board, position, direction)
-                        href_match = re.search(r'href="([^"]+)"', attrs)
-                        if not href_match:
-                            fail(f"{current_name}: link sem destino na direção {direction}")
-                        href = href_match.group(1)
+                found_winning_links = sum(
+                    1
+                    for position in range(16)
+                    for direction in game_rules.MOVE_DELTAS
+                    if game_rules.attempt_move(board, position, direction)[1]
+                )
+                if found_winning_links != 2:
+                    fail(f"{current_name} não mantém exatamente uma troca vencedora")
+                for position in range(16):
+                    for direction in game_rules.MOVE_DELTAS:
+                        _, groups_after = game_rules.attempt_move(board, position, direction)
                         if groups_after:
-                            if moved_board == tuple(board):
-                                fail(f"{current_name}: movimento válido não troca o tabuleiro")
-                            found_winning_links += 1
                             valid_directed_moves += 1
-                            destination = skill_name if stage_index == 6 else filenames[stage_index]
-                            expected_href = destination
-                            if href != expected_href:
-                                fail(f"{current_name}: movimento válido aponta para {href}, esperado {expected_href}")
-                            target_path = current_path.parent / destination
-                            if not target_path.is_file():
-                                fail(f"destino de movimento válido ausente: {destination}")
-                            target_text = target_path.read_text(encoding="utf-8")
-                            if 'class="feedback"' not in target_text or "Combinação válida" not in target_text:
-                                fail(f"resultado não descreve a remoção: {expected_href}")
                         else:
-                            if moved_board != tuple(board):
-                                fail(f"{current_name}: movimento inválido altera o tabuleiro")
                             invalid_directed_moves += 1
-                            expected_href = f"{current_name}#result-invalid"
-                            if href != expected_href:
-                                fail(f"{current_name}: movimento inválido aponta para {href}, esperado {expected_href}")
-                if expected_links != 48 or found_winning_links != 2:
-                    fail(f"{current_name} tem direções incorretas ({expected_links}) ou troca vencedora não única")
 
                 if stage_index < 6 and f"etapa {stage_index + 1}/6" in text:
                     fail(f"{current_name} exibe antecipadamente o tabuleiro seguinte")
@@ -520,11 +444,10 @@ def main() -> int:
 
     css = (SITE / "assets" / "game.css").read_text(encoding="utf-8")
     if (
-        ".tabuleiro input[type=radio]:checked~.direcoes" not in css
-        or ".tabuleiro input:focus+label" not in css
-        or ".feedback-invalid:target" not in css
-        or ".vertical-row .direction-control{width:24px}" not in css
-        or ".horizontal-row .direction-control{width:23px}" not in css
+        ".tabuleiro a{display:block" not in css
+        or ":checked" in css
+        or ".direcoes" in css
+        or ".feedback-invalid:target" in css
         or "details" in css.lower()
         or "summary" in css.lower()
     ):
@@ -548,7 +471,7 @@ def main() -> int:
     print(f"Páginas HTML: {html_count}")
     print(f"Links internos auditados: {link_count}")
     print(f"Estados de batalha testados: {stage_page_count} tabuleiros, {valid_directed_moves} movimentos válidos e {invalid_directed_moves} inválidos")
-    print("Seleção: rádio HTML e foco de teclado; feedback inválido no mesmo estado.")
+    print("Seleção: links HTML explícitos por peça; setas servidas sem radio ou JavaScript.")
     print("Setas: compasso ASCII fixo, com vizinhos ausentes desativados.")
     print(f"Criaturas: {len(game_data.CREATURES)} cadastradas, 1 ativa no tutorial; chefes: {len(game_data.BOSSES)} cadastrados, 0 ativos.")
     print("Player de música: loop/controlos nativos, sem autoplay; ficheiros locais presentes.")

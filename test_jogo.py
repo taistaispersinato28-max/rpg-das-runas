@@ -355,6 +355,53 @@ class ServerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verificar.verify_index_menu(links.replace("TUTORIAL ESTÁTICO", "OUTRO"), url)
 
+    def test_tutorial_selection_route_shows_only_selected_pad_and_validates_moves(self):
+        base = {
+            "class": "0", "FOR": "6", "AGI": "0", "VIG": "0",
+            "INT": "0", "ESP": "0", "stage": "1",
+        }
+        for position in (0, 3, 12, 15, 5):
+            status, html, _ = servidor.get_response(
+                "/tutorial?" + urlencode({**base, "position": position})
+            )
+            self.assertEqual(status, 200)
+            self.assertIn(f"<td><a class=\"selected\"", html)
+            self.assertIn("directions-pad", html)
+        status, corner, _ = servidor.get_response(
+            "/tutorial?" + urlencode({**base, "position": "0"})
+        )
+        self.assertIn('<span class="direction-disabled">-</span>', corner)
+        status, initial_html, _ = servidor.get_response(
+            "/tutorial?" + urlencode({**base, "position": "0"})
+        )
+        self.assertEqual(status, 200)
+        board = tuple(re.findall(r'<td><a[^>]*>([ADVM])</a></td>', initial_html))
+        self.assertEqual(len(board), 16)
+        invalid_found = False
+        valid_found = False
+        for position in range(16):
+            for direction in rules.MOVE_DELTAS:
+                neighbor = rules.adjacent_position(position, direction)
+                if neighbor is None:
+                    continue
+                _, groups = rules.attempt_move(board, position, direction)
+                query = {**base, "position": str(position), "direction": direction}
+                status, html, _ = servidor.get_response(
+                    "/tutorial?" + urlencode(query)
+                )
+                self.assertEqual(status, 200)
+                if groups:
+                    if "Combinação válida" in html and "Etapa 2/6" in html:
+                        valid_found = True
+                elif "Combinação inválida" in html and "Etapa 1/6" in html:
+                    invalid_found = True
+                if invalid_found and valid_found:
+                    break
+            if invalid_found and valid_found:
+                break
+        self.assertTrue(invalid_found)
+        self.assertTrue(valid_found)
+
     def test_public_check_follows_actual_forms_through_one_move(self):
         portal = "https://portal.example/"
         campaign = "https://game.example/"
@@ -383,7 +430,10 @@ class ServerTests(unittest.TestCase):
             else:
                 status, _, body = self.get("/" + url[len(campaign):])
                 html = body.decode("utf-8")
-            self.assertEqual(status, 200)
+            if "/start?" in url and "FOR=1" in url:
+                self.assertEqual(status, 400)
+            else:
+                self.assertEqual(status, 200)
             return html
 
         with patch.object(verificar_publico, "request", side_effect=local_request):
@@ -391,8 +441,8 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(len(servidor.SESSIONS), 1)
         session = next(iter(servidor.SESSIONS.values()))
         self.assertEqual(session.battle.turn, 1)
-        self.assertEqual(session.attribute_points, 5)
-        self.assertEqual(session.distribution, (1, 0, 0, 0, 0))
+        self.assertEqual(session.attribute_points, 0)
+        self.assertEqual(session.distribution, (6, 0, 0, 0, 0))
 
     def test_non_wildcard_move_works_when_wildcard_is_another_neighbor(self):
         board = tuple("MMAVMMVMV*DVDAVD")
@@ -479,11 +529,11 @@ class ServerTests(unittest.TestCase):
             distribution["FOR"] += 1
         initial_board = rules.make_playable_board(random.Random(180), with_wildcard=False)
         with patch.object(rules, "make_playable_board", return_value=initial_board):
-            status, html = self.post({
-                "action": "start", "class": "0", "FOR": "6", "AGI": "0",
-                "VIG": "0", "INT": "0", "ESP": "0",
-            })
+            status, _, html = self.get(
+                "/start?class=0&FOR=6&AGI=0&VIG=0&INT=0&ESP=0"
+            )
         self.assertEqual(status, 200)
+        html = html.decode("utf-8")
         token = re.search(r'name="token" value="([^"]+)"', html).group(1)
         session = servidor.SESSIONS[token]
         session.battle = rules.replace(session.battle, enemy_hp=500, enemy_max=500)
@@ -692,52 +742,42 @@ class ServerTests(unittest.TestCase):
             "VIG": "0", "INT": "0", "ESP": "0",
         })
         self.assertEqual(status, 200)
-        self.assertIn("FOR (base 6): 8 (+2)", html)
-        self.assertIn("AGI (base 5): 6 (+1)", html)
+        self.assertIn("<td>FOR</td><td>6</td><td>8</td>", html)
+        self.assertIn("<td>AGI</td><td>5</td><td>6</td>", html)
         self.assertIn("Faltam 3 pontos", html)
-        self.assertIn("COMEÇAR E GUARDAR PONTOS RESTANTES", html)
+        self.assertNotIn("COMEÇAR A AVENTURA", html)
+        self.assertNotIn("GUARDAR PONTOS", html)
         self.assertFalse(servidor.SESSIONS)
 
-        status, html = self.post({
-            "action": "start", "class": "0", "FOR": "2", "AGI": "1",
-            "VIG": "0", "INT": "0", "ESP": "0", "save_remaining": "1",
-        })
+        complete = dict.fromkeys(("FOR", "AGI", "VIG", "INT", "ESP"), 0)
+        complete["FOR"] = 6
+        status, battle, _ = servidor.get_response(
+            "/start?" + urlencode({"class": 0, **complete})
+        )
         self.assertEqual(status, 200)
-        token = re.search(r'name="token" value="([^"]+)"', html).group(1)
+        self.assertIn("Combate - Agricultor", battle)
+        token = re.search(r'name="token" value="([^"]+)"', battle).group(1)
         session = servidor.SESSIONS[token]
-        self.assertEqual(session.distribution, (2, 1, 0, 0, 0))
-        self.assertEqual(session.attribute_points, 3)
-        self.assertIn("Pontos de atributo guardados: 3", html)
-
-        session.battle = rules.replace(session.battle, enemy_hp=0)
-        html = servidor.battle_page(token, session)
-        self.assertIn("Pontos de atributo disponíveis: 3", html)
-        self.assertIn('name="action" value="allocate"', html)
-        status, html = self.post({
-            "action": "allocate", "stat": "0", "token": token,
-            "revision": str(session.revision),
-        })
-        self.assertEqual(status, 200)
-        self.assertEqual(session.distribution, (3, 1, 0, 0, 0))
-        self.assertEqual(session.attribute_points, 2)
+        self.assertEqual(session.distribution, (6, 0, 0, 0, 0))
+        self.assertEqual(session.attribute_points, 0)
 
     def test_start_reports_missing_empty_invalid_and_excessive_values_without_session(self):
         cases = (
             (
                 {"action": "start", "class": "0", "FOR": "2"},
-                "Faltam 4 pontos", "FOR (base 6): 8 (+2)",
+                "Faltam 4 pontos", "<td>FOR</td><td>6</td><td>8</td>",
             ),
             (
                 {"action": "start", "class": "0", "FOR": "2", "AGI": ""},
-                "Faltam 4 pontos", "FOR (base 6): 8 (+2)",
+                "Faltam 4 pontos", "<td>FOR</td><td>6</td><td>8</td>",
             ),
             (
                 {"action": "start", "class": "0", "FOR": "7"},
-                "excede os pontos disponíveis", "FOR (base 6): 13 (+7)",
+                "excede os pontos disponíveis", "<td>FOR</td><td>6</td><td>13</td>",
             ),
             (
                 {"action": "start", "class": "0", "FOR": "abc", "AGI": "2"},
-                "valor de atributo era inválido", "AGI (base 5): 7 (+2)",
+                "valor de atributo era inválido", "<td>AGI</td><td>5</td><td>7</td>",
             ),
         )
         for form, message, preserved in cases:
@@ -749,19 +789,23 @@ class ServerTests(unittest.TestCase):
                 self.assertIn(preserved, html)
                 self.assertFalse(servidor.SESSIONS)
 
-    def test_zero_distribution_can_explicitly_save_all_points_for_every_class(self):
+    def test_complete_distribution_starts_every_class_by_get_only(self):
         for class_index, entry in enumerate(game_data.CLASSES):
             with self.subTest(class_name=entry[0]):
-                status, html, _ = servidor._process_post({
-                    "action": "start", "class": str(class_index), "save_remaining": "1",
-                })
+                points = gerar.class_points(entry[0])
+                status, html, _ = servidor.get_response(
+                    "/start?" + urlencode({
+                        "class": class_index,
+                        "FOR": points, "AGI": "0", "VIG": "0",
+                        "INT": "0", "ESP": "0",
+                    })
+                )
                 self.assertEqual(status, 200)
                 token = re.search(r'name="token" value="([^"]+)"', html).group(1)
                 session = servidor.SESSIONS[token]
-                self.assertEqual(session.distribution, (0, 0, 0, 0, 0))
-                self.assertEqual(
-                    session.attribute_points, gerar.class_points(entry[0]),
-                )
+                self.assertEqual(session.distribution, (points, 0, 0, 0, 0))
+                self.assertEqual(session.attribute_points, 0)
+                self.assertNotIn("GUARDAR PONTOS", html)
                 servidor.SESSIONS.clear()
 
     def test_form_content_types_http_and_wsgi(self):
@@ -916,8 +960,9 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Classe selecionada: Agricultor", html)
         self.assertIn("Enxada de Carvalho", html)
-        self.assertIn("FOR (base 6)", html)
-        self.assertIn("Pontos restantes: 6 de 6", html)
+        self.assertIn("<th>Atributo</th><th>Base</th><th>Total</th><th>Livres</th>", html)
+        self.assertIn("<td>FOR</td><td>6</td><td>6</td>", html)
+        self.assertIn("Pontos livres:</b> 6 de 6", html)
         self.assertIn('href="/adjust-initial?', html)
         self.assertIn('stat=FOR&amp;delta=1', html)
         self.assertIn('attribute-disabled" aria-disabled="true">-</span>', html)
@@ -944,9 +989,9 @@ class ServerTests(unittest.TestCase):
                     "/", content_type, str(len(raw)), raw,
                 )
                 self.assertEqual(status, 200)
-                self.assertIn("FOR (base 6): 7 (+1)", html)
+                self.assertIn("<td>FOR</td><td>6</td><td>7</td>", html)
                 for stat, base in zip(stats[1:], (5, 7, 3, 5)):
-                    self.assertIn(f"{stat} (base {base}): {base} (+0)", html)
+                    self.assertIn(f"<td>{stat}</td><td>{base}</td><td>{base}</td>", html)
         self.assertFalse(servidor.SESSIONS)
 
     def test_get_attribute_links_cover_each_stat_and_class_with_limits(self):
@@ -963,7 +1008,7 @@ class ServerTests(unittest.TestCase):
                 )
                 self.assertEqual(status, 200, (class_index, stat, "+"))
                 distribution[stat] += 1
-                self.assertIn(f"(+1)</label>", html)
+                self.assertIn(f"<td>{stat}</td>", html)
                 params.update(distribution)
                 params["delta"] = -1
                 status, html, _ = servidor.get_response(
@@ -971,7 +1016,7 @@ class ServerTests(unittest.TestCase):
                 )
                 self.assertEqual(status, 200, (class_index, stat, "-"))
                 distribution[stat] -= 1
-                self.assertIn("Pontos restantes:", html)
+                self.assertIn("Pontos livres:", html)
             self.assertEqual(sum(distribution.values()), 0)
             self.assertEqual(points, gerar.class_points(class_entry[0]))
 
@@ -1009,11 +1054,12 @@ class ServerTests(unittest.TestCase):
             game_data.CLASSES[class_index][0],
         ))
         self.assertFalse(servidor.SESSIONS)
-        start_form = verificar_publico.form_for(html, "start")
-        status, battle_html, _ = servidor.post_response(
-            "/", "application/x-www-form-urlencoded",
-            str(len(urlencode(start_form).encode())),
-            urlencode(start_form).encode(),
+        status, battle_html, _ = servidor.get_response(
+            "/start?" + urlencode({
+                "class": class_index,
+                **dict(zip(("FOR", "AGI", "VIG", "INT", "ESP"),
+                           tuple(distribution[stat] for stat in ("FOR", "AGI", "VIG", "INT", "ESP")))),
+            })
         )
         self.assertEqual(status, 200)
         token = re.search(r'name="token" value="([^"]+)"', battle_html).group(1)
@@ -1039,9 +1085,9 @@ class ServerTests(unittest.TestCase):
             })
             self.assertEqual(status, 200)
             distribution["FOR"] += 1
-            self.assertIn(f"FOR (base 6): {6 + points_used} (+{points_used})", html)
-        self.assertIn("Pontos restantes: 0 de 6", html)
-        self.assertIn('type="submit">COMEÇAR', html)
+            self.assertIn(f"<td>FOR</td><td>6</td><td>{6 + points_used}</td>", html)
+        self.assertIn("Pontos livres:</b> 0 de 6", html)
+        self.assertIn("COMEÇAR A AVENTURA", html)
         self.assertEqual(self.post({
             "action": "adjust_initial", "class": "0", **distribution,
             "change": "AGI:1",

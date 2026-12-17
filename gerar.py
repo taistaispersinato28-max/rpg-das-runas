@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 import re
 import unicodedata
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 
 import game_data
 import game_rules
@@ -23,11 +23,7 @@ h1{font-size:1.3em;margin:4px 0}h2{font-size:1.05em;margin:4px 0}p{margin:4px 0}
 table{border-collapse:collapse;width:100%}th,td{border:1px solid #697386;padding:7px;text-align:center}
 pre{font-family:monospace;font-size:11px;line-height:1;white-space:pre;margin:3px 0}hr{border:0;border-top:1px solid #697386}
 .tabuleiro{table-layout:fixed}.tabuleiro td{font-size:1.1em;width:25%;height:34px;padding:1px;vertical-align:top}
-.tabuleiro input[type=radio]{display:block;width:13px;height:13px;margin:0 auto 1px}
-.tabuleiro label{display:block;min-height:18px;line-height:1;cursor:pointer}
-.tabuleiro input:focus+label,.tabuleiro input:checked+label{outline:3px solid #fff3a6;background:#30434d}
-.direcoes{display:none;border:1px solid #697386;padding:0;margin:1px auto;text-align:center;width:100%}
-.tabuleiro input[type=radio]:checked~.direcoes{display:block}
+.tabuleiro a{display:block;min-height:18px;line-height:18px;cursor:pointer;text-decoration:none;color:inherit}
 .directions-pad{width:54px;margin:0 auto}
 .direction-row{height:27px;line-height:1;white-space:nowrap}
 .direction-row a,.direction-row span{display:inline-block;height:27px;padding:4px 0;margin:0;border:1px solid #697386;vertical-align:top;line-height:17px;text-decoration:none}
@@ -42,8 +38,6 @@ pre{font-family:monospace;font-size:11px;line-height:1;white-space:pre;margin:3p
 .legenda{font-size:.8em;margin:3px 0}
 .cenario{width:40px;height:auto;vertical-align:middle}
 .feedback{border:1px solid #84d8cb;padding:5px;margin:4px 0}
-.feedback-invalid{display:none}
-.feedback-invalid:target{display:block}
 .menu{display:block;border:1px solid #697386;border-radius:4px;padding:10px;margin:7px 0;text-align:center;font-weight:bold;text-decoration:none}
 """
 
@@ -559,6 +553,10 @@ def build_merchant(index: int) -> None:
 def build_battles(index: int) -> None:
     name, description, weapon, base, symbol, faction = game_data.CLASSES[index]
     name_slug = slug(name)
+    tutorial_url = (
+        valid_game_url(os.environ.get("GAME_URL", ""))
+        or "https://rpg-das-runas-taistaispersinato28-max.onrender.com"
+    ).rstrip("/")
     for dist in game_rules.exact_allocations(class_points(name)):
         simulation = game_rules.simulate_tutorial(base, dist, index)
         values = simulation["values"]
@@ -626,38 +624,21 @@ Escudo {state_before['shield']} | Mana {state_before['mana']}%
                 body += "<tr>"
                 for col in range(4):
                     pos = row * 4 + col
-                    body += f'<td><input type="radio" id="select-{pos}" name="selected-piece" value="{pos}" aria-label="Selecionar runa {board[pos]}, linha {row+1}, coluna {col+1}">'
-                    body += f'<label for="select-{pos}">{board[pos]}</label>'
-                    direction_links = {}
-                    for direction in game_rules.MOVE_DELTAS:
-                        neighbor = game_rules.adjacent_position(pos, direction)
-                        if neighbor is None:
-                            direction_links[direction] = (
-                                '<span class="direction-control direction-disabled" '
-                                'aria-hidden="true">-</span>'
-                            )
-                        else:
-                            _, groups = game_rules.attempt_move(board, pos, direction)
-                            if groups:
-                                destination = skill_file if stage_index == 6 else stage_files[stage_index]
-                            else:
-                                destination = f"{stage_files[stage_index - 1]}#result-invalid"
-                            direction_links[direction] = (
-                                f'<a class="direction-control" href="{destination}" '
-                                f'aria-label="{DIRECTION_NAMES[direction]}">'
-                                f'{DIRECTION_MARKS[direction]}</a>'
-                            )
-                    empty_slot = '<span class="direction-empty" aria-hidden="true"></span>'
-                    body += '<div class="direcoes"><div class="directions-pad">'
+                    if tutorial_url:
+                        query = urlencode({
+                            "class": index,
+                            **dict(zip(("FOR", "AGI", "VIG", "INT", "ESP"), dist)),
+                            "stage": stage_index,
+                            "position": pos,
+                        })
+                        piece_link = f'{tutorial_url}/tutorial?{escape(query, quote=True)}'
+                    else:
+                        piece_link = f"#posicao-{pos}"
                     body += (
-                        f'<div class="direction-row vertical-row">{empty_slot}'
-                        f'{direction_links["up"]}{empty_slot}</div>'
-                        f'<div class="direction-row horizontal-row">'
-                        f'{direction_links["left"]}{empty_slot}{direction_links["right"]}</div>'
-                        f'<div class="direction-row vertical-row">{empty_slot}'
-                        f'{direction_links["down"]}{empty_slot}</div>'
+                        f'<td><a href="{piece_link}" '
+                        f'aria-label="Selecionar runa {board[pos]}, linha {row+1}, coluna {col+1}">'
+                        f'{board[pos]}</a></td>'
                     )
-                    body += "</div></div></td>"
                 body += "</tr>"
             body += "</tbody></table>"
             body += (

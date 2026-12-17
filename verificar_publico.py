@@ -96,13 +96,13 @@ def check(portal, campaign):
         legacy_html = request(root, raw=form_body, content_type=content_type)
         if "Classe selecionada: Agricultor" not in legacy_html:
             raise ValueError("Seleção pública com formulário legado não foi aceita.")
-    html = request(root, {"action": "start", "class": "0", "FOR": "1"})
-    if "Faltam 5 pontos" not in html or "COMEÇAR E GUARDAR PONTOS RESTANTES" not in html:
+    html = request(urljoin(campaign, "/start?" + urlencode({
+        "class": "0", "FOR": "1", "AGI": "0", "VIG": "0", "INT": "0", "ESP": "0",
+    })))
+    if "Faltam 5 pontos" not in html or "COMEÇAR A AVENTURA" in html:
         raise ValueError("A ficha pública não preservou uma distribuição incompleta.")
-    saved_start = form_for(html, "start", "save_remaining")
-    html = request(root, saved_start)
-    if "Pontos de atributo guardados: 5" not in html:
-        raise ValueError("A campanha pública não guardou os pontos restantes.")
+    complete = {"class": "0", "FOR": "6", "AGI": "0", "VIG": "0", "INT": "0", "ESP": "0"}
+    html = request(urljoin(campaign, "/start?" + urlencode(complete)))
     board = board_from(html)
     if len(board) != 16:
         raise ValueError("Tabuleiro inicial não encontrado.")
