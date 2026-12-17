@@ -19,6 +19,16 @@ import verificar
 import verificar_publico
 
 
+def session_token_from(html):
+    match = re.search(
+        r'href="/(?:b40|board)\?token=([A-Za-z0-9_-]{43})&amp;revision=',
+        html,
+    )
+    if not match:
+        raise AssertionError("A página não contém um link de sessão GET.")
+    return match.group(1)
+
+
 class PredictableRng:
     def __init__(self, seed=3, chance=0.9):
         self.rng = random.Random(seed)
@@ -557,7 +567,7 @@ class ServerTests(unittest.TestCase):
                 "ESP": "0",
             })
             self.assertEqual(status, 200)
-            token = re.search(r'name="token" value="([^"]+)"', body).group(1)
+            token = session_token_from(body)
             sessions.append((token, servidor.SESSIONS[token]))
 
         (first_token, first), (second_token, second) = sessions
@@ -609,7 +619,7 @@ class ServerTests(unittest.TestCase):
             )
         self.assertEqual(status, 200)
         html = html.decode("utf-8")
-        token = re.search(r'name="token" value="([^"]+)"', html).group(1)
+        token = session_token_from(html)
         session = servidor.SESSIONS[token]
         session.battle = rules.replace(session.battle, enemy_hp=500, enemy_max=500)
 
@@ -771,7 +781,7 @@ class ServerTests(unittest.TestCase):
             })
         self.assertEqual(status, 200)
         self.assertNotIn("<script", html)
-        token = re.search(r'name="token" value="([^"]+)"', html).group(1)
+        token = session_token_from(html)
         session = servidor.SESSIONS[token]
         before = session.battle
         position, direction = next(
@@ -831,7 +841,7 @@ class ServerTests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertIn("Combate - Agricultor", battle)
-        token = re.search(r'name="token" value="([^"]+)"', battle).group(1)
+        token = session_token_from(battle)
         session = servidor.SESSIONS[token]
         self.assertEqual(session.distribution, (6, 0, 0, 0, 0))
         self.assertEqual(session.attribute_points, 0)
@@ -876,7 +886,7 @@ class ServerTests(unittest.TestCase):
                     })
                 )
                 self.assertEqual(status, 200)
-                token = re.search(r'name="token" value="([^"]+)"', html).group(1)
+                token = session_token_from(html)
                 session = servidor.SESSIONS[token]
                 self.assertEqual(session.distribution, (points, 0, 0, 0, 0))
                 self.assertEqual(session.attribute_points, 0)
@@ -1006,7 +1016,7 @@ class ServerTests(unittest.TestCase):
             "VIG": "0", "INT": "0", "ESP": "0",
         })
         self.assertEqual(status, 200)
-        token = re.search(r'name="token" value="([^"]+)"', html).group(1)
+        token = session_token_from(html)
         session = servidor.SESSIONS[token]
         body = urlencode({
             "action": "select", "position": "0", "token": token,
@@ -1137,7 +1147,7 @@ class ServerTests(unittest.TestCase):
             })
         )
         self.assertEqual(status, 200)
-        token = re.search(r'name="token" value="([^"]+)"', battle_html).group(1)
+        token = session_token_from(battle_html)
         session = servidor.SESSIONS[token]
         expected = tuple(distribution[stat] for stat in ("FOR", "AGI", "VIG", "INT", "ESP"))
         self.assertEqual(session.distribution, expected)
@@ -1352,26 +1362,23 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(len(re.findall(r"<a\b", board_html)), size * size)
                 self.assertNotIn("<button", board_html)
 
-    def test_b40_manual_mode_preserves_session_and_uses_links(self):
+    def test_campaign_navigation_uses_get_by_default_and_preserves_session(self):
         token, session = self.campaign_token()
         before = (
             session.class_index, session.distribution, session.battle,
             session.xp, session.level, session.coins, session.weapon_id,
-            session.relic_id, session.skill_id,
+            session.relic_id, session.skill_id, session.victories,
         )
-        enable_url = self.campaign_link("/b40", token, session, action="enable")
-        status, html, _ = servidor.get_response(enable_url)
-        self.assertEqual(status, 200)
-        self.assertTrue(session.b40_mode)
-        self.assertIn("DESATIVAR MODO B40", html)
-        self.assertEqual(session.revision, 1)
-        self.assertEqual(servidor.get_response(enable_url)[0], 409)
-        self.assertTrue(session.b40_mode)
-        self.assertEqual(before, (
-            session.class_index, session.distribution, session.battle,
-            session.xp, session.level, session.coins, session.weapon_id,
-            session.relic_id, session.skill_id,
-        ))
+        html = servidor.battle_page(token, session)
+        self.assertIn(
+            f'href="{escape(self.campaign_link("/b40", token, session, action="inventory"))}"',
+            html,
+        )
+        self.assertIn(
+            f'href="{escape(self.campaign_link("/b40", token, session, action="skills"))}"',
+            html,
+        )
+        self.assertNotIn("<form", html)
 
         inventory_url = self.campaign_link(
             "/b40", token, session, action="inventory",
@@ -1379,8 +1386,12 @@ class ServerTests(unittest.TestCase):
         status, html, _ = servidor.get_response(inventory_url)
         self.assertEqual(status, 200)
         self.assertIn("<h1>Inventário", html)
-        self.assertIn('href="/b40?', html)
+        self.assertIn(
+            f'href="{escape(self.campaign_link("/b40", token, session, action="return"))}"',
+            html,
+        )
         self.assertNotIn("<form", html)
+        self.assertEqual(session.battle, before[2])
 
         return_url = self.campaign_link(
             "/b40", token, session, action="return",
@@ -1395,18 +1406,23 @@ class ServerTests(unittest.TestCase):
         status, html, _ = servidor.get_response(skills_url)
         self.assertEqual(status, 200)
         self.assertIn("<h1>Habilidades", html)
-        self.assertIn('href="/b40?', html)
+        self.assertNotIn("<form", html)
+        self.assertEqual(session.battle, before[2])
 
-        disable_url = self.campaign_link(
-            "/b40", token, session, action="disable",
+        return_url = self.campaign_link(
+            "/b40", token, session, action="return",
         )
-        status, html, _ = servidor.get_response(disable_url)
+        status, html, _ = servidor.get_response(return_url)
         self.assertEqual(status, 200)
-        self.assertFalse(session.b40_mode)
+        self.assertIn("<h1>Combate", html)
+        self.assertEqual(before, (
+            session.class_index, session.distribution, session.battle,
+            session.xp, session.level, session.coins, session.weapon_id,
+            session.relic_id, session.skill_id, session.victories,
+        ))
 
     def test_b40_action_rejects_old_revision_and_legacy_item(self):
         token, session = self.campaign_token()
-        session.b40_mode = True
         old_url = self.campaign_link(
             "/b40", token, session, action="inventory",
         )
@@ -1424,7 +1440,6 @@ class ServerTests(unittest.TestCase):
 
     def test_b40_get_purchase_equipment_skill_and_merchant_transitions(self):
         token, session = self.campaign_token()
-        session.b40_mode = True
         session.coins = 1000
         session.screen = "merchant"
         session.shop_offers = ("weapon:0:1", "relic:0")
@@ -1506,14 +1521,59 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(session.screen, "battle")
         self.assertIn("<h1>Combate", html)
 
-    def test_b40_status_and_manual_link_exist(self):
+    def test_b40_status_reports_automatic_get_navigation(self):
         status, html, _ = servidor.get_response("/")
         self.assertEqual(status, 200)
         self.assertIn("VERSÃO B40 / NAVEGADOR ANTIGO", html)
         status, html, _ = servidor.get_response("/b40-status")
         self.assertEqual(status, 200)
         self.assertIn("Diagnóstico de compatibilidade B40", html)
-        self.assertIn("não recria a sessão", html)
+        self.assertIn("usam links GET simples em todas as telas", html)
+
+    def test_campaign_victory_and_merchant_pages_render_only_get_controls(self):
+        token, session = self.campaign_token()
+        session.battle = rules.replace(
+            session.battle, enemy_hp=0,
+        )
+        session.attribute_points = 1
+        victory_html = servidor.battle_page(token, session)
+        self.assertNotIn("<form", victory_html)
+        self.assertIn('action=allocate&amp;stat=0', victory_html)
+        self.assertIn('action=next', victory_html)
+
+        session.screen = "merchant"
+        session.coins = 1000
+        session.shop_offers = ("weapon:0:1", "relic:0")
+        merchant_html = servidor.merchant_page(token, session)
+        self.assertNotIn("<form", merchant_html)
+        self.assertIn('action=buy&amp;item=weapon%3A0%3A1', merchant_html)
+        self.assertIn('action=continue', merchant_html)
+        self.assertIn('action=inventory', merchant_html)
+
+    def test_campaign_session_action_pages_never_render_post_forms(self):
+        token, session = self.campaign_token()
+        for screen, renderer in (
+            ("battle", servidor.battle_page),
+            ("inventory", servidor.inventory_page),
+            ("skills", servidor.skill_page),
+            ("merchant", servidor.merchant_page),
+        ):
+            with self.subTest(screen=screen):
+                session.screen = screen
+                if screen == "battle":
+                    session.battle = rules.replace(session.battle, mana=100)
+                elif screen == "inventory":
+                    session.inventory_weapons.append("weapon:0:1")
+                    session.inventory_relics.append("relic:0")
+                elif screen == "skills":
+                    session.level = 2
+                elif screen == "merchant":
+                    session.coins = 1000
+                    session.shop_offers = ("weapon:0:1", "relic:0")
+                html = renderer(token, session)
+                self.assertNotIn("<form", html)
+                self.assertNotIn("<button", html)
+                self.assertIn("/b40?", html)
 
     def test_campaign_board_selection_uses_a_grid_and_does_not_change_game_state(self):
         token, session = self.campaign_token()
@@ -1866,7 +1926,7 @@ class ServerTests(unittest.TestCase):
                 "VIG": "0", "INT": "0", "ESP": "0",
             })
         self.assertEqual(status, 200)
-        token = re.search(r'name="token" value="([^"]+)"', html).group(1)
+        token = session_token_from(html)
         status, _ = self.post({"action": "select", "position": left, "token": token, "revision": 0})
         self.assertEqual(status, 200)
         action = {
@@ -1893,7 +1953,7 @@ class ServerTests(unittest.TestCase):
                 "VIG": "0", "INT": "0", "ESP": "0",
             })
         self.assertEqual(status, 200)
-        token = re.search(r'name="token" value="([^"]+)"', html).group(1)
+        token = session_token_from(html)
         session = servidor.SESSIONS[token]
         session.battle = rules.replace(session.battle, enemy_hp=1)
         session.xp = 10

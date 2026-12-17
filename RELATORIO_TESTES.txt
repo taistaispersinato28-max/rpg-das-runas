@@ -1,8 +1,8 @@
 RELATÓRIO DE TESTES — RPG DAS RUNAS
-Data da geração: 16/12/2026
+Data da geração: 17/12/2026
 
-ESCOPO: ESTE RELATÓRIO DESCREVE O TUTORIAL HTML ESTÁTICO GERADO; A CAMPANHA PYTHON É UM PROTÓTIPO LOCAL SEPARADO.
-RESULTADO GERAL: TESTES DO TUTORIAL ESTÁTICO APROVADOS; TESTE NO APARELHO-CLONE E VALIDAÇÃO HTTP PÚBLICA PENDENTES
+ESCOPO: TUTORIAL HTML ESTÁTICO GERADO E TESTES AUTOMATIZADOS DO SERVIDOR DA CAMPANHA PYTHON.
+RESULTADO GERAL: TESTES LOCAIS DO TUTORIAL E DA CAMPANHA APROVADOS; VERIFICAÇÃO PÚBLICA EXECUTADA PELO WORKFLOW APÓS O DEPLOY; TESTE FÍSICO NO APARELHO-CLONE PENDENTE
 
 CONTEÚDO
 - 50 classes.
@@ -64,8 +64,19 @@ TESTES
 - .nojekyll e manifest.json estão presentes.
 
 SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
-- 54 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+- 66 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
+- Todas as telas de sessão da campanha agora geram links GET por padrão:
+  combate, inventário, habilidades, mercador, vitória, habilidades de combate,
+  equipamento, compra, atributos e próxima batalha. Removido o seletor de modo
+  B40 manual; o jogador não precisa ativá-lo para abrir Inventário/Habilidades.
+- Os testes verificam Inventário/Habilidades por GET e retorno à batalha sem
+  alterar estado de combate, além de compra/equipamento/habilidade e rejeição de
+  links antigos por revisão. As páginas de combate, inventário, habilidades e
+  mercador são verificadas sem formulários ou botões de envio POST.
+- O token e a revisão seguem nos links GET; o servidor continua validando
+  sessão, ação, item, nível, classe e revisão antes de alterar o estado.
+- A suíte completa mais recente executou 66 testes em Python 3 e passou.
 - Formulários URL-encoded foram simulados com cabeçalho normal, charset,
   Content-Type ausente, separador final e ordem diferente. Formulários text/plain
   foram simulados como campos por linhas CRLF e LF, inclusive pela interface WSGI.
@@ -89,8 +100,9 @@ SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
   duplicados, extras ou ausentes e limites de tamanho/campos são rejeitados.
   Logs de falha contêm método, rota, Content-Type, tamanho, User-Agent, tipo de
   corpo e motivo resumido, nunca o corpo ou token de sessão.
-- O Content-Type enviado pelo B40 é desconhecido; a correção é uma tentativa
-  baseada no relato, não uma confirmação de compatibilidade no aparelho.
+- O Content-Type da ação que falhava no B40 não foi capturado. A interface da
+  campanha não depende mais de envio de formulário para ações de sessão, sem
+  presumir qual cabeçalho o navegador antigo enviava.
 - Testes conferem player de música em Configurações e cena ASCII para cada região,
   sem autoplay ou JavaScript no navegador.
 - Testes renderizam batalhas para todas as 50 classes e confirmam retratos ASCII
@@ -108,17 +120,20 @@ SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
   usa a porta do ambiente e expõe /health.
 - Smoke test local via Waitress: /health e menu responderam HTTP 200; cabeçalhos
   de segurança foram enviados; formulários HTML funcionaram sem JavaScript.
-- A verificação pública do workflow testa o link do portal, /health, seleção
-  com Content-Type vazio, início GET com 100% dos pontos distribuídos, criação de ficha,
-  retratos do jogador/inimigo, troca inválida sem alteração de HP/tabuleiro/turno
-  e uma jogada válida; consulte o resultado no Actions após
-  a publicação.
+- O verificador público testa a navegação GET automática para Inventário e
+  Habilidades sem exigir ativação manual. O workflow também testa o link do
+  portal, /health, seleção com Content-Type vazio, início GET com 100% dos pontos
+  distribuídos, criação de ficha, retratos do jogador/inimigo, troca inválida
+  sem alteração de HP/tabuleiro/turno e uma jogada válida; consulte o resultado
+  no Actions após a publicação.
 - Navegador em 240x320: o menu e o combate mantiveram 240 px de largura; uma
   troca inválida não alterou HP/tabuleiro e uma troca válida resolveu o combate.
 - Chromium local em 240x320: fluxo real do seletor, ficha e início de batalha;
   os dois retratos apareceram acima do tabuleiro e o documento manteve 240 px
   (sem rolagem horizontal), com zero scripts carregados.
-- O servidor local usa Python e formulários HTML, sem JavaScript no navegador.
+- O servidor local usa Python; as ações da campanha usam links HTML GET, sem
+  JavaScript no navegador. O parser POST restrito continua disponível para
+  submissões legadas, mas as telas de sessão não dependem dele.
 - A campanha inclui 15 habilidades por classe, 20 variações de arma/ferramenta
   por classe, 50 relíquias, inimigos e chefes com fichas geradas por arquétipos.
 - As fichas usam seis comportamentos inimigos: ataque direto e cinco efeitos

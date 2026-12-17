@@ -73,7 +73,6 @@ class Session:
     selected: int | None
     revision: int
     touched: float
-    b40_mode: bool = False
     message: str = ""
     enemy_index: int = 0
     victories: int = 0
@@ -453,12 +452,6 @@ def class_page(class_index, distribution=None, message=""):
     )
 
 
-def hidden(token, session, action):
-    return (f'<input type="hidden" name="token" value="{token}">'
-            f'<input type="hidden" name="revision" value="{session.revision}">'
-            f'<input type="hidden" name="action" value="{action}">')
-
-
 def campaign_action_href(path, token, session, **values):
     query = urlencode({
         "token": token,
@@ -508,26 +501,11 @@ def skill_page(token, session, notice=""):
         elif skill["id"] == equipped["id"]:
             body += '<p>Equipada.</p>'
         else:
-            if session.b40_mode:
-                body += (
-                    f'<p><a href="{b40_action_href(token, session, "equip_skill", skill=skill["id"])}">'
-                    'EQUIPAR</a></p>'
-                )
-            else:
-                body += (
-                    '<form method="post" action="/">'
-                    + hidden(token, session, "equip_skill")
-                    + f'<input type="hidden" name="skill" value="{escape(skill["id"])}">'
-                    + '<button type="submit">EQUIPAR</button></form>'
-                )
-    if session.b40_mode:
-        body += f'<p><a href="{b40_action_href(token, session, "return")}">VOLTAR</a></p>'
-    else:
-        body += (
-            '<form method="post" action="/">'
-            + hidden(token, session, "return")
-            + '<button type="submit">VOLTAR</button></form>'
-        )
+            body += (
+                f'<p><a href="{b40_action_href(token, session, "equip_skill", skill=skill["id"])}">'
+                'EQUIPAR</a></p>'
+            )
+    body += f'<p><a href="{b40_action_href(token, session, "return")}">VOLTAR</a></p>'
     return page(body)
 
 
@@ -579,60 +557,28 @@ def battle_page(token, session, notice="", selected=None):
         '</section>'
         '<p><a href="/music">MÚSICA</a></p>'
     )
-    if session.b40_mode:
-        body += (
-            f'<p><a href="{b40_action_href(token, session, "inventory")}">INVENTÁRIO</a> | '
-            f'<a href="{b40_action_href(token, session, "skills")}">HABILIDADES</a> | '
-            f'<a href="{b40_action_href(token, session, "disable")}">DESATIVAR MODO B40</a></p>'
-        )
-    else:
-        body += (
-            '<form method="post" action="/">'
-            + hidden(token, session, "inventory")
-            + '<button type="submit">INVENTÁRIO</button></form>'
-            '<form method="post" action="/">'
-            + hidden(token, session, "skills")
-            + '<button type="submit">HABILIDADES</button></form>'
-            f'<p><a href="{b40_action_href(token, session, "enable")}">VERSÃO B40 / NAVEGADOR ANTIGO</a></p>'
-        )
+    body += (
+        f'<p><a href="{b40_action_href(token, session, "inventory")}">INVENTÁRIO</a> | '
+        f'<a href="{b40_action_href(token, session, "skills")}">HABILIDADES</a></p>'
+    )
     body += message
     if state.hp <= 0 or state.enemy_hp <= 0:
         result = "DERROTA" if state.hp <= 0 else "VITÓRIA"
         body += f'<h2>{result}</h2>'
         if state.hp > 0:
-            if session.b40_mode:
-                body += (
-                    f'<p><a href="{b40_action_href(token, session, "inventory")}">INVENTÁRIO</a> | '
-                    f'<a href="{b40_action_href(token, session, "skills")}">HABILIDADES</a></p>'
-                )
-            else:
-                body += ('<p><form method="post" action="/">'
-                         + hidden(token, session, "inventory")
-                         + '<button type="submit">INVENTÁRIO</button></form></p>')
-                body += ('<form method="post" action="/">'
-                         + hidden(token, session, "skills")
-                         + '<button type="submit">HABILIDADES</button></form>')
+            body += (
+                f'<p><a href="{b40_action_href(token, session, "inventory")}">INVENTÁRIO</a> | '
+                f'<a href="{b40_action_href(token, session, "skills")}">HABILIDADES</a></p>'
+            )
             body += f'<p>Pontos de atributo disponíveis: {session.attribute_points}</p>'
             if session.attribute_points:
-                if session.b40_mode:
-                    body += '<p>Gastar ponto:</p>'
-                    body += "".join(
-                        f'<a href="{b40_action_href(token, session, "allocate", stat=i)}">'
-                        f'{stat}</a> '
-                        for i, stat in enumerate(("FOR", "AGI", "VIG", "INT", "ESP"))
-                    )
-                else:
-                    body += ('<form method="post" action="/">' + hidden(token, session, "allocate")
-                             + '<label>Atributo: <select name="stat">'
-                             + ''.join(f'<option value="{i}">{stat}</option>' for i, stat in enumerate(
-                                 ("FOR", "AGI", "VIG", "INT", "ESP")
-                             ))
-                             + '</select></label><button type="submit">GASTAR 1 PONTO</button></form>')
-            if session.b40_mode:
-                body += f'<p><a href="{b40_action_href(token, session, "next")}">PRÓXIMA BATALHA</a></p>'
-            else:
-                body += ('<form method="post" action="/">' + hidden(token, session, "next")
-                         + '<button type="submit">PRÓXIMA BATALHA</button></form>')
+                body += '<p>Gastar ponto:</p>'
+                body += "".join(
+                    f'<a href="{b40_action_href(token, session, "allocate", stat=i)}">'
+                    f'{stat}</a> '
+                    for i, stat in enumerate(("FOR", "AGI", "VIG", "INT", "ESP"))
+                )
+            body += f'<p><a href="{b40_action_href(token, session, "next")}">PRÓXIMA BATALHA</a></p>'
         body += '<p><a href="/">Nova partida</a></p>'
         return page(body)
     body += '<p>Selecione uma peça:</p>'
@@ -689,11 +635,7 @@ def battle_page(token, session, notice="", selected=None):
             '</tbody></table>'
         )
     if state.mana == 100:
-        if session.b40_mode:
-            body += f'<p><a href="{b40_action_href(token, session, "skill")}">USAR {escape(skill["name"])}</a></p>'
-        else:
-            body += ('<form method="post" action="/">' + hidden(token, session, "skill")
-                     + f'<button type="submit">USAR {escape(skill["name"])}</button></form>')
+        body += f'<p><a href="{b40_action_href(token, session, "skill")}">USAR {escape(skill["name"])}</a></p>'
     body += '<p>A, D, V e M: ataque, defesa, cura e mana. Ao trocar *, escolha a runa que ele representa.</p>'
     return page(body)
 
@@ -742,18 +684,10 @@ def inventory_page(token, session, notice=""):
         elif item_id == session.weapon_id:
             body += 'Equipado.</p>'
         else:
-            if session.b40_mode:
-                body += (
-                    f'<a href="{b40_action_href(token, session, "equip_weapon", item=item_id)}">'
-                    'EQUIPAR</a>.</p>'
-                )
-            else:
-                body += (
-                    '<form method="post" action="/">'
-                    + hidden(token, session, "equip_weapon")
-                    + f'<input type="hidden" name="item" value="{item_id}">'
-                    + '<button type="submit">EQUIPAR</button></form></p>'
-                )
+            body += (
+                f'<a href="{b40_action_href(token, session, "equip_weapon", item=item_id)}">'
+                'EQUIPAR</a>.</p>'
+            )
     body += '<h2>Relíquia equipada</h2>'
     body += (
         f'<p>{escape(equipped_relic["name"]) if equipped_relic else "Nenhuma"}'
@@ -766,26 +700,11 @@ def inventory_page(token, session, notice=""):
         if item_id == session.relic_id:
             body += 'Equipado.</p>'
         else:
-            if session.b40_mode:
-                body += (
-                    f'<a href="{b40_action_href(token, session, "equip_relic", item=item_id)}">'
-                    'EQUIPAR</a>.</p>'
-                )
-            else:
-                body += (
-                    '<form method="post" action="/">'
-                    + hidden(token, session, "equip_relic")
-                    + f'<input type="hidden" name="item" value="{item_id}">'
-                    + '<button type="submit">EQUIPAR</button></form></p>'
-                )
-    if session.b40_mode:
-        body += f'<p><a href="{b40_action_href(token, session, "return")}">VOLTAR</a></p>'
-    else:
-        body += (
-            '<form method="post" action="/">'
-            + hidden(token, session, "return")
-            + '<button type="submit">VOLTAR</button></form>'
-        )
+            body += (
+                f'<a href="{b40_action_href(token, session, "equip_relic", item=item_id)}">'
+                'EQUIPAR</a>.</p>'
+            )
+    body += f'<p><a href="{b40_action_href(token, session, "return")}">VOLTAR</a></p>'
     return page(body)
 
 
@@ -817,29 +736,11 @@ def merchant_page(token, session, notice=""):
         elif session.coins < item["price"]:
             body += '<p>Saldo insuficiente.</p>'
         else:
-            if session.b40_mode:
-                body += f'<p><a href="{b40_action_href(token, session, "buy", item=item_id)}">COMPRAR</a></p>'
-            else:
-                body += (
-                    '<form method="post" action="/">'
-                    + hidden(token, session, "buy")
-                    + f'<input type="hidden" name="item" value="{item_id}">'
-                    + '<button type="submit">COMPRAR</button></form>'
-                )
-    if session.b40_mode:
-        body += (
-            f'<p><a href="{b40_action_href(token, session, "inventory")}">INVENTÁRIO</a> | '
-            f'<a href="{b40_action_href(token, session, "continue")}">CONTINUAR A AVENTURA</a></p>'
-        )
-    else:
-        body += (
-            '<form method="post" action="/">'
-            + hidden(token, session, "inventory")
-            + '<button type="submit">INVENTÁRIO</button></form>'
-            '<form method="post" action="/">'
-            + hidden(token, session, "continue")
-            + '<button type="submit">CONTINUAR A AVENTURA</button></form>'
-        )
+            body += f'<p><a href="{b40_action_href(token, session, "buy", item=item_id)}">COMPRAR</a></p>'
+    body += (
+        f'<p><a href="{b40_action_href(token, session, "inventory")}">INVENTÁRIO</a> | '
+        f'<a href="{b40_action_href(token, session, "continue")}">CONTINUAR A AVENTURA</a></p>'
+    )
     return page(body)
 
 
@@ -1078,7 +979,6 @@ def b40_action_response(path):
         if len(fields) != len(pairs):
             raise ValueError
         action = fields.get("action", "")
-        no_extra_actions = {"enable", "disable"}
         action_fields = {
             "inventory": set(),
             "skills": set(),
@@ -1092,9 +992,7 @@ def b40_action_response(path):
             "next": set(),
             "continue": set(),
         }
-        if action in no_extra_actions:
-            allowed_extra = set()
-        elif action in action_fields:
+        if action in action_fields:
             allowed_extra = action_fields[action]
         else:
             raise ValueError
@@ -1137,16 +1035,6 @@ def b40_action_response(path):
                 "text/html; charset=utf-8",
             )
         session.touched = now
-        if action == "enable":
-            session.b40_mode = True
-            session.message = "Modo B40 ativado. A partida atual foi preservada."
-            session.revision += 1
-            return 200, session_page(token, session), "text/html; charset=utf-8"
-        if action == "disable":
-            session.b40_mode = False
-            session.message = "Modo B40 desativado."
-            session.revision += 1
-            return 200, session_page(token, session), "text/html; charset=utf-8"
         try:
             apply_action(session, {
                 "action": action,
@@ -1499,11 +1387,9 @@ def get_response(path):
             200,
             page(
                 '<h1>Diagnóstico de compatibilidade B40</h1>'
-                '<p>Modo manual disponível nas telas da campanha.</p>'
-                '<p>Ative o link "VERSÃO B40 / NAVEGADOR ANTIGO" dentro da batalha '
-                'para trocar somente a navegação desta partida.</p>'
-                '<p>O modo não recria a sessão, não altera classe, atributos, XP, '
-                'HP, inventário ou equipamentos.</p>'
+                '<p>As ações da campanha usam links GET simples em todas as telas.</p>'
+                '<p>Inventário, habilidades, equipamentos, mercador e combate '
+                'preservam a sessão e rejeitam links desatualizados.</p>'
                 '<p><a href="/b40-status">Atualizar diagnóstico</a> | '
                 '<a href="/">Voltar ao menu</a></p>'
             ),
@@ -1739,7 +1625,7 @@ def _log_b40_request(path, user_agent, status, content_type="", content_length="
         "/board": "select",
         "/move": "move",
     }.get(route, "")
-    if not re.fullmatch(r"(?:diagnostic|enable|disable|inventory|skills|return|skill|equip_skill|buy|equip_weapon|equip_relic|allocate|next|continue)", action):
+    if not re.fullmatch(r"(?:diagnostic|inventory|skills|return|skill|equip_skill|buy|equip_weapon|equip_relic|allocate|next|continue)", action):
         if route not in ("/board", "/move") or action not in ("select", "move"):
             action = "(ausente ou inválido)"
     agent = re.sub(r"[^ -~]", "?", user_agent)[:160]
