@@ -113,6 +113,7 @@ def board_from(html):
     for href, symbol in links_for(html):
         parsed = urlsplit(href)
         query = parse_qs(parsed.query)
+        symbol = symbol.strip("[]")
         if parsed.path != "/board" or len(symbol) != 1 or symbol not in "ADVM*":
             continue
         position = int(query.get("position", ["-1"])[0])
@@ -185,6 +186,20 @@ def check(portal, campaign):
     board = board_from(html)
     if len(board) != 16:
         raise ValueError("Tabuleiro inicial não encontrado.")
+    grid = re.search(
+        r'<table class="tabuleiro".*?</table>', html, re.DOTALL,
+    )
+    if not grid:
+        raise ValueError("A campanha não entregou uma tabela tabuleiro HTML.")
+    if (
+        grid.group(0).count("<tr>") != 4
+        or len(re.findall(r"<td\b", grid.group(0))) != 16
+        or len(re.findall(r"<a\b", grid.group(0))) != 16
+        or "<button" in grid.group(0)
+    ):
+        raise ValueError("A grade 4x4 da campanha não tem linhas, células e links explícitos.")
+    if gerar.ascii_player(0, "Agricultor") not in html:
+        raise ValueError("O retrato do Agricultor não corresponde ao tutorial.")
     enable_url = urljoin(
         campaign,
         campaign_link(html, "/b40", action="enable"),
@@ -221,9 +236,12 @@ def check(portal, campaign):
         raise ValueError("Nome e nível do inimigo não aparecem na batalha pública.")
     if "PERSONAGEM: Agricultor Nv. 1" not in html:
         raise ValueError("Classe e nível do jogador não aparecem na batalha pública.")
-    for portrait in (gerar.battle_enemy_art(0, "Rato de Cinzas"), gerar.battle_player_art(0)):
-        if f"<pre>{escape(portrait)}</pre>" not in html:
-            raise ValueError("Retrato ASCII do jogador ou do inimigo não aparece no combate público.")
+    portraits = (
+        f"<pre>{escape(gerar.battle_enemy_art(0, 'Rato de Cinzas'))}</pre>",
+        gerar.ascii_player(0, "Agricultor"),
+    )
+    if any(portrait not in html for portrait in portraits):
+        raise ValueError("Retrato ASCII do jogador ou do inimigo não aparece no combate público.")
     if "<script" in html.lower():
         raise ValueError("A página pública de combate contém JavaScript.")
 
@@ -338,7 +356,10 @@ def check(portal, campaign):
     if urlsplit(select_url).netloc != urlsplit(campaign).netloc:
         raise ValueError(f"Seleção de peça saiu do host da campanha: {select_url}")
     selected_html = request(select_url)
-    if 'class="selected"' not in selected_html or "directions-pad" not in selected_html:
+    if (
+        f"<b>[{board[position]}]</b>" not in selected_html
+        or "directions-pad" not in selected_html
+    ):
         raise ValueError(f"Seleção da peça não mostrou a posição e as setas: {select_url}")
     if battle_snapshot(selected_html) != initial_battle:
         raise ValueError("Selecionar uma peça alterou o estado da batalha.")

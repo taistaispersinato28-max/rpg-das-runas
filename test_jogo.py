@@ -1345,10 +1345,12 @@ class ServerTests(unittest.TestCase):
                 self.assertIn("Ao trocar *", html)
                 self.assertIn("wildcard_choice=", html)
                 board_html = re.search(
-                    r'<table class="board".*?</table>', html, re.DOTALL,
+                    r'<table class="tabuleiro".*?</table>', html, re.DOTALL,
                 ).group(0)
                 self.assertEqual(board_html.count("<tr>"), size)
-                self.assertEqual(board_html.count("<td>"), size * size)
+                self.assertEqual(len(re.findall(r"<td\b", board_html)), size * size)
+                self.assertEqual(len(re.findall(r"<a\b", board_html)), size * size)
+                self.assertNotIn("<button", board_html)
 
     def test_b40_manual_mode_preserves_session_and_uses_links(self):
         token, session = self.campaign_token()
@@ -1362,6 +1364,9 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(session.b40_mode)
         self.assertIn("DESATIVAR MODO B40", html)
+        self.assertEqual(session.revision, 1)
+        self.assertEqual(servidor.get_response(enable_url)[0], 409)
+        self.assertTrue(session.b40_mode)
         self.assertEqual(before, (
             session.class_index, session.distribution, session.battle,
             session.xp, session.level, session.coins, session.weapon_id,
@@ -1417,6 +1422,90 @@ class ServerTests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
 
+    def test_b40_get_purchase_equipment_skill_and_merchant_transitions(self):
+        token, session = self.campaign_token()
+        session.b40_mode = True
+        session.coins = 1000
+        session.screen = "merchant"
+        session.shop_offers = ("weapon:0:1", "relic:0")
+        original_coins = session.coins
+
+        buy_url = self.campaign_link(
+            "/b40", token, session, action="buy", item="weapon:0:1",
+        )
+        status, html, _ = servidor.get_response(buy_url)
+        self.assertEqual(status, 200)
+        self.assertEqual(session.coins, original_coins - servidor.WEAPONS["weapon:0:1"]["price"])
+        self.assertIn("weapon:0:1", session.inventory_weapons)
+        spent = session.coins
+        self.assertEqual(servidor.get_response(buy_url)[0], 409)
+        self.assertEqual(session.coins, spent)
+        self.assertEqual(session.inventory_weapons.count("weapon:0:1"), 1)
+
+        status, html, _ = servidor.get_response(
+            self.campaign_link("/b40", token, session, action="inventory"),
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("<h1>Inventário", html)
+        self.assertNotIn("<form", html)
+        equip_url = self.campaign_link(
+            "/b40", token, session, action="equip_weapon", item="weapon:0:1",
+        )
+        status, _, _ = servidor.get_response(equip_url)
+        self.assertEqual(status, 200)
+        self.assertEqual(session.weapon_id, "weapon:0:1")
+        status, _, _ = servidor.get_response(
+            self.campaign_link("/b40", token, session, action="return"),
+        )
+        self.assertEqual(status, 200)
+        buy_relic_url = self.campaign_link(
+            "/b40", token, session, action="buy", item="relic:0",
+        )
+        status, _, _ = servidor.get_response(buy_relic_url)
+        self.assertEqual(status, 200)
+        status, _, _ = servidor.get_response(
+            self.campaign_link("/b40", token, session, action="inventory"),
+        )
+        self.assertEqual(status, 200)
+        equip_relic_url = self.campaign_link(
+            "/b40", token, session, action="equip_relic", item="relic:0",
+        )
+        status, _, _ = servidor.get_response(equip_relic_url)
+        self.assertEqual(status, 200)
+        self.assertEqual(session.relic_id, "relic:0")
+        status, _, _ = servidor.get_response(
+            self.campaign_link("/b40", token, session, action="return"),
+        )
+        self.assertEqual(status, 200)
+
+        session.level = 2
+        skills_url = self.campaign_link(
+            "/b40", token, session, action="skills",
+        )
+        status, html, _ = servidor.get_response(skills_url)
+        self.assertEqual(status, 200)
+        self.assertIn('href="/b40?', html)
+        equip_skill_url = self.campaign_link(
+            "/b40", token, session, action="equip_skill", skill="skill:0:1",
+        )
+        status, _, _ = servidor.get_response(equip_skill_url)
+        self.assertEqual(status, 200)
+        self.assertEqual(session.skill_id, "skill:0:1")
+
+        return_url = self.campaign_link(
+            "/b40", token, session, action="return",
+        )
+        status, html, _ = servidor.get_response(return_url)
+        self.assertEqual(status, 200)
+        self.assertIn("<h1>Mercador itinerante", html)
+        continue_url = self.campaign_link(
+            "/b40", token, session, action="continue",
+        )
+        status, html, _ = servidor.get_response(continue_url)
+        self.assertEqual(status, 200)
+        self.assertEqual(session.screen, "battle")
+        self.assertIn("<h1>Combate", html)
+
     def test_b40_status_and_manual_link_exist(self):
         status, html, _ = servidor.get_response("/")
         self.assertEqual(status, 200)
@@ -1434,9 +1523,10 @@ class ServerTests(unittest.TestCase):
             )
             session.battle = rules.replace(session.battle, board=board)
             session.revision = 0
-            for position, disabled_count in (
-                (0, 2), (size, 1), (size + 1, 0),
-            ):
+            for position in range(size * size):
+                row, col = divmod(position, size)
+                disabled_count = int(row == 0) + int(row == size - 1)
+                disabled_count += int(col == 0) + int(col == size - 1)
                 with self.subTest(size=size, position=position):
                     before = session.battle
                     progress = (
@@ -1453,12 +1543,13 @@ class ServerTests(unittest.TestCase):
                     )
                     self.assertEqual(status, 200)
                     board_html = re.search(
-                        r'<table class="board".*?</table>', html, re.DOTALL,
+                        r'<table class="tabuleiro".*?</table>', html, re.DOTALL,
                     ).group(0)
                     self.assertEqual(board_html.count("<tr>"), size)
-                    self.assertEqual(board_html.count("<td>"), size * size)
-                    self.assertIn('border="1" rules="all"', board_html)
-                    self.assertEqual(board_html.count('class="selected"'), 1)
+                    self.assertEqual(len(re.findall(r"<td\b", board_html)), size * size)
+                    self.assertEqual(len(re.findall(r"<a\b", board_html)), size * size)
+                    self.assertIn('border="1"', board_html)
+                    self.assertEqual(board_html.count("<b>"), 1)
                     self.assertEqual(html.count('class="direction-disabled"'), disabled_count)
                     directions_html = re.search(
                         r'<table class="directions-pad".*?</table>', html, re.DOTALL,
@@ -1470,7 +1561,7 @@ class ServerTests(unittest.TestCase):
                     self.assertNotIn("<button", board_html)
                     self.assertEqual(session.battle, before)
                     self.assertEqual(session.revision, 0)
-                    self.assertIsNone(session.selected)
+                    self.assertEqual(session.selected, position)
                     self.assertEqual(progress, (
                         session.class_index, session.distribution, session.xp,
                         session.level, session.coins, session.attribute_points,
@@ -1488,9 +1579,16 @@ class ServerTests(unittest.TestCase):
                         ),
                     )
                     self.assertEqual(status, 200)
-                    self.assertEqual(headers["Cache-Control"], "no-store")
+                    self.assertIn("no-store", headers["Cache-Control"])
+                    self.assertIn("no-cache", headers["Cache-Control"])
+                    self.assertEqual(headers["Pragma"], "no-cache")
                     self.assertEqual(headers["Referrer-Policy"], "no-referrer")
                     self.assertIn("directions-pad", body)
+        status, invalid_html, _ = servidor.get_response(
+            self.campaign_link("/board", token, session, position=99),
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("Seleção inválida.", invalid_html)
 
     def test_campaign_get_moves_preserve_invalid_state_and_reject_replays(self):
         board, left, right, _, _ = rules.make_board("M", 5)
@@ -1522,7 +1620,7 @@ class ServerTests(unittest.TestCase):
         self.assertIn("directions-pad", selected_html)
         self.assertEqual(session.battle, before)
         self.assertEqual(session.revision, 0)
-        self.assertIsNone(session.selected)
+        self.assertEqual(session.selected, invalid[0])
 
         invalid_url = self.campaign_link(
             "/move", token, session, position=invalid[0], direction=invalid[1],
@@ -1543,6 +1641,14 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertEqual(session.battle, before)
         self.assertEqual(session.revision, 1)
+        status, _, _ = servidor.get_response(
+            self.campaign_link(
+                "/board", token, session, position=(invalid[0] + 1) % len(board),
+            ),
+        )
+        self.assertEqual(status, 200)
+        status, _, _ = servidor.get_response(invalid_url)
+        self.assertEqual(status, 409)
 
         valid_direction = "right" if right == left + 1 else "down"
         valid_url = self.campaign_link(
@@ -1637,6 +1743,8 @@ class ServerTests(unittest.TestCase):
         self.assertIn(b"directions-pad", body)
         self.assertNotIn(token, "\n".join(logs.output))
         self.assertIn("[query redacted]", "\n".join(logs.output))
+        self.assertIn("rota=/board método=GET", "\n".join(logs.output))
+        self.assertIn("ação=select status=200", "\n".join(logs.output))
 
     def test_battle_displays_ascii_scene_for_every_region(self):
         session = servidor.new_session(0, (6, 0, 0, 0, 0))
@@ -1652,21 +1760,17 @@ class ServerTests(unittest.TestCase):
                 self.assertNotIn("<script", html)
 
     def test_battle_player_portraits_are_distinct_ascii_and_selector_is_unchanged(self):
-        portraits = [gerar.battle_player_art(index) for index in range(len(game_data.CLASSES))]
+        portraits = [
+            gerar.ascii_player(index, character[0])
+            for index, character in enumerate(game_data.CLASSES)
+        ]
         self.assertEqual(len(set(portraits)), len(game_data.CLASSES))
-        for art in portraits:
-            with self.subTest(art=art):
-                self.assertTrue(art.isascii())
-                self.assertLessEqual(max(map(len, art.splitlines())), 14)
-
-        selected = {
-            game_data.CLASSES[index][0]: portraits[index]
-            for index in (0, 1, 19, 29)
-        }
-        self.assertIn("O/", selected["Agricultor"])
-        self.assertIn("O+", selected["Marceneiro"])
-        self.assertIn("O/=", selected["Guerreiro"])
-        self.assertIn("M", selected["Mago"])
+        for index, character in enumerate(game_data.CLASSES):
+            with self.subTest(character=character[0]):
+                art = re.search(r"<pre>(.*?)</pre>", portraits[index], re.DOTALL).group(1)
+                drawing = art.splitlines()[:-1]
+                self.assertTrue("".join(drawing).isascii())
+                self.assertLessEqual(max(map(len, drawing)), 40)
 
         selector = servidor.start_page()
         options = re.findall(r'<option value="\d+">([^<]+)</option>', selector)
@@ -1682,7 +1786,8 @@ class ServerTests(unittest.TestCase):
             html = servidor.battle_page("test-token", session)
             with self.subTest(character=character[0]):
                 self.assertIn(f'<h2>PERSONAGEM: {character[0]} Nv. 1</h2>', html)
-                self.assertIn(f'<pre>{escape(portraits[index])}</pre>', html)
+                self.assertIn(portraits[index], html)
+                self.assertNotIn(gerar.battle_player_art(index), html)
                 self.assertLess(html.index("INIMIGO:"), html.index("PERSONAGEM:"))
                 self.assertLess(html.index("PERSONAGEM:"), html.index("Selecione uma peça"))
                 self.assertNotIn("<script", html)

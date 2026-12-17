@@ -299,8 +299,10 @@ def page(body):
             'color:inherit;text-decoration:none}.attribute-disabled{opacity:.5}'
             'table{width:100%;table-layout:fixed;'
             'border-collapse:collapse;text-align:center}td{border:1px solid #697386}'
-            '.board td{padding:1px;height:30px}.board a{display:block;min-height:28px;'
-            'line-height:28px;color:inherit;text-decoration:none}'
+            'table.tabuleiro{width:100%;table-layout:fixed;border-collapse:collapse;'
+            'text-align:center}table.tabuleiro td{padding:1px;height:30px}'
+            'table.tabuleiro td a{display:block;min-height:28px;line-height:28px;'
+            'color:inherit;text-decoration:none}'
             '.directions-pad{width:auto;margin:2px auto;table-layout:auto}'
             '.directions-pad td{border:0;min-width:24px;height:28px;padding:1px}'
             '.direction-control a{display:inline-block;padding:2px;color:inherit}'
@@ -553,7 +555,7 @@ def battle_page(token, session, notice="", selected=None):
     )
     boss_label = "CHEFE: " if enemy["is_boss"] else ""
     enemy_art = escape(gerar.battle_enemy_art(session.enemy_index, enemy["name"]))
-    player_art = escape(gerar.battle_player_art(session.class_index))
+    player_art = gerar.ascii_player(session.class_index, name)
     body = (
         f'<h1>Combate - {escape(name)}</h1>'
         '<section class="notice">'
@@ -565,7 +567,7 @@ def battle_page(token, session, notice="", selected=None):
         f'({escape(enemy["ability_description"])})</p></div>'
         '<div class="battle-actor">'
         f'<h2>PERSONAGEM: {escape(name)} Nv. {session.level}</h2>'
-        f'<pre>{player_art}</pre>'
+        f'{player_art}'
         f'<p>HP: {state.hp}/{state.hp_max} | Escudo {state.shield} | Mana {state.mana}% | '
         f'XP {session.xp}/{xp_for_next_level(session.level)} | {session.coins} moedas</p>'
         f'<p>FOR {stats[0]} AGI {stats[1]} VIG {stats[2]} INT {stats[3]} ESP {stats[4]}</p>'
@@ -635,21 +637,22 @@ def battle_page(token, session, notice="", selected=None):
         return page(body)
     body += '<p>Selecione uma peça:</p>'
     body += (
-        '<table class="board" border="1" rules="all" cellpadding="2" '
-        'cellspacing="0" width="100%"><tbody>'
+        '<table class="tabuleiro" border="1" cellpadding="2" '
+        'cellspacing="1" width="100%"><tbody>'
     )
     for row in range(size):
         body += '<tr>'
         for col in range(size):
             pos = row * size + col
-            highlight = ' class="selected"' if pos == selected else ""
+            width = f'{100 / size:.2f}%'
             href = campaign_action_href(
                 "/board", token, session, position=pos,
             )
-            symbol = f"<strong>{state.board[pos]}</strong>" if pos == selected else state.board[pos]
+            symbol = f"<b>[{state.board[pos]}]</b>" if pos == selected else state.board[pos]
+            selected_color = ' bgcolor="#586044"' if pos == selected else ""
             body += (
-                f'<td><a rel="nofollow"{highlight} href="{href}" '
-                f'aria-label="Selecionar runa {state.board[pos]}, linha {row + 1}, coluna {col + 1}">'
+                f'<td width="{width}" align="center" valign="middle"{selected_color}>'
+                f'<a rel="nofollow" href="{href}">'
                 f'{symbol}</a></td>'
             )
         body += '</tr>'
@@ -1137,10 +1140,12 @@ def b40_action_response(path):
         if action == "enable":
             session.b40_mode = True
             session.message = "Modo B40 ativado. A partida atual foi preservada."
+            session.revision += 1
             return 200, session_page(token, session), "text/html; charset=utf-8"
         if action == "disable":
             session.b40_mode = False
             session.message = "Modo B40 desativado."
+            session.revision += 1
             return 200, session_page(token, session), "text/html; charset=utf-8"
         try:
             apply_action(session, {
@@ -1218,18 +1223,31 @@ def campaign_action_response(path):
             or not 0 <= position < len(session.battle.board)
             or session.battle.hp <= 0 or session.battle.enemy_hp <= 0
         ):
+            selected = session.selected
+            if selected is not None and not 0 <= selected < len(session.battle.board):
+                selected = None
             return (
                 400,
-                session_page(token, session, "Seleção inválida.", selected=position),
+                session_page(token, session, "Seleção inválida.", selected=selected),
                 "text/html; charset=utf-8",
             )
         session.touched = now
         if is_selection:
+            session.selected = position
             return (
                 200, session_page(token, session, selected=position),
                 "text/html; charset=utf-8",
             )
 
+        if session.selected != position:
+            return (
+                409,
+                session_page(
+                    token, session,
+                    "A peça selecionada mudou. Escolha novamente.",
+                ),
+                "text/html; charset=utf-8",
+            )
         direction = fields["direction"]
         neighbor = game_rules.adjacent_position(
             position, direction, game_rules.board_size(session.battle.board),
@@ -1702,18 +1720,46 @@ def _log_get_rejection(path, user_agent):
     )
 
 
-def _log_b40_request(path, user_agent, status):
+def _log_b40_request(path, user_agent, status, content_type="", content_length=""):
     route = urlsplit(path).path
-    if route not in ("/b40", "/b40-status"):
+    if route not in ("/b40", "/b40-status", "/board", "/move"):
         return
-    fields = dict(parse_qsl(urlsplit(path).query, keep_blank_values=True))
-    action = fields.get("action", "")
-    if not re.fullmatch(r"(?:enable|disable|inventory|skills|return|skill|equip_skill|buy|equip_weapon|equip_relic|allocate|next|continue)", action):
-        action = "(ausente ou inválido)"
+    try:
+        pairs = parse_qsl(
+            urlsplit(path).query, keep_blank_values=True, max_num_fields=8,
+            strict_parsing=True,
+        )
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError
+    except ValueError:
+        fields = {}
+    action = fields.get("action", "") if route == "/b40" else {
+        "/b40-status": "diagnostic",
+        "/board": "select",
+        "/move": "move",
+    }.get(route, "")
+    if not re.fullmatch(r"(?:diagnostic|enable|disable|inventory|skills|return|skill|equip_skill|buy|equip_weapon|equip_relic|allocate|next|continue)", action):
+        if route not in ("/board", "/move") or action not in ("select", "move"):
+            action = "(ausente ou inválido)"
     agent = re.sub(r"[^ -~]", "?", user_agent)[:160]
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if not re.fullmatch(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+", media_type):
+        media_type = "(ausente ou inválido)"
+    safe_length = (
+        content_length[:20]
+        if re.fullmatch(r"[0-9]{1,20}", content_length) else "(ausente ou inválido)"
+    )
+    reason = "ok" if status < 400 else {
+        400: "parâmetros inválidos",
+        404: "rota inexistente",
+        409: "revisão ou seleção desatualizada",
+        410: "sessão expirada",
+    }.get(status, "requisição rejeitada")
     LOGGER.info(
-        "GET diagnóstico B40: rota=%s método=GET ação=%s status=%d User-Agent=%s",
-        route, action, status, agent,
+        "GET diagnóstico B40: rota=%s método=GET Content-Type=%s Content-Length=%s "
+        "ação=%s status=%d motivo=%s User-Agent=%s",
+        route, media_type, safe_length, action, status, reason, agent,
     )
 
 
@@ -1875,7 +1921,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-store, no-cache, max-age=0")
+        self.send_header("Pragma", "no-cache")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", response_csp())
@@ -1884,7 +1931,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         status, content, content_type = get_response(self.path)
-        _log_b40_request(self.path, self.headers.get("User-Agent", ""), status)
+        _log_b40_request(
+            self.path, self.headers.get("User-Agent", ""), status,
+            self.headers.get("Content-Type", ""),
+            self.headers.get("Content-Length", ""),
+        )
         if status == 400 and urlsplit(self.path).path == "/adjust-initial":
             _log_get_rejection(self.path, self.headers.get("User-Agent", ""))
         self.respond(status, content, content_type)
@@ -1919,7 +1970,10 @@ def application(environ, start_response):
         path += "?" + environ["QUERY_STRING"]
     if method == "GET":
         status, content, content_type = get_response(path)
-        _log_b40_request(path, environ.get("HTTP_USER_AGENT", ""), status)
+        _log_b40_request(
+            path, environ.get("HTTP_USER_AGENT", ""), status,
+            environ.get("CONTENT_TYPE", ""), environ.get("CONTENT_LENGTH", ""),
+        )
         if status == 400 and urlsplit(path).path == "/adjust-initial":
             _log_get_rejection(path, environ.get("HTTP_USER_AGENT", ""))
     elif method == "POST":
@@ -1944,7 +1998,8 @@ def application(environ, start_response):
         [
             ("Content-Type", content_type),
             ("Content-Length", str(len(data))),
-            ("Cache-Control", "no-store"),
+            ("Cache-Control", "no-store, no-cache, max-age=0"),
+            ("Pragma", "no-cache"),
             ("Referrer-Policy", "no-referrer"),
             ("X-Content-Type-Options", "nosniff"),
             ("Content-Security-Policy", response_csp()),
