@@ -265,18 +265,17 @@ def battle_enemy_art(index: int, name: str) -> str:
         "beast",
     )
     boss = game_data.DYNAMIC_ENCOUNTERS[index]["is_boss"]
-    tag = f"{'B' if boss else 'C'}{index + 1:03d}"
     portraits = {
-        "beast": f"  /\\_/\\\n (o.o )\n /|{tag}|\\",
-        "bird": f"  /\\_v_/\\\n ( o.o )\n  /{tag}\\",
-        "elemental": f"  .-*-.\n ( {tag} )\n  ~*~",
-        "serpent": f"   /~~~\\\n  (o   o)\n  /=={tag}=>",
-        "aquatic": f"  .-<o>-. \n / (___) \\\n   {tag}",
-        "insect": f" \\_\\^/_/\n  (o o)\n /{tag}\\",
-        "construct": f"  +----+\n  |O{tag}|\n  /|__|\\",
-        "spirit": f"  .----.\n ( o  o )\n  ~{tag}~",
-        "plant": f"  /\\|/\\\n ( o_o )\n  /{tag}\\",
-        "humanoid": f"   {tag}\n  /(O)\\\n  /|#|\\",
+        "beast": "  /\\_/\\\n (o.o )\n  /| |\\",
+        "bird": "  /\\_v_/\\\n ( o.o )\n  /   \\",
+        "elemental": "  .-*-.\n ( o )\n  ~*~",
+        "serpent": "  /~~~\\\n (o   o)\n  /===>",
+        "aquatic": "  .-<o>-.\n /(_____)\\\n   \\_/",
+        "insect": " \\_\\^/_/\n  (o o)\n /|   |\\",
+        "construct": " +----+\n | OO |\n /|__|\\",
+        "spirit": " .----.\n( o  o )\n  ~~~~",
+        "plant": " /\\|/\\\n (o_o)\n /| |\\",
+        "humanoid": "  /(O)\\\n  /|#|\\\n  / \\",
     }
     art = portraits[kind]
     if boss:

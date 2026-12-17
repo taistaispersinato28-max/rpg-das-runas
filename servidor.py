@@ -467,13 +467,26 @@ def b40_action_href(token, session, action, **values):
     )
 
 
+RUNE_COLORS = {
+    "A": "#ff7b72",
+    "D": "#79c0ff",
+    "V": "#7ee787",
+    "M": "#d2a8ff",
+    "*": "#f2cc60",
+}
+
+
+def rune_glyph(rune):
+    return f'<span style="color:{RUNE_COLORS[rune]}">{escape(rune)}</span>'
+
+
 def campaign_direction_control(token, session, position, direction, mark, wildcard_in_move):
     if wildcard_in_move:
         choices = "".join(
-            f'<a rel="nofollow" href="{campaign_action_href("/move", token, session, position=position, direction=direction, wildcard_choice=rune)}">[{rune}]</a>'
+            f'<a rel="nofollow" href="{campaign_action_href("/move", token, session, position=position, direction=direction, wildcard_choice=rune)}">[{rune_glyph(rune)}]</a> '
             for rune in game_rules.SYMBOLS
         )
-        return f'<span>{escape(mark)}</span>{choices}'
+        return f'<span>{escape(mark)}</span><br><span>ESCOLHA: {choices}</span>'
     href = campaign_action_href(
         "/move", token, session, position=position, direction=direction,
     )
@@ -485,6 +498,10 @@ def skill_page(token, session, notice=""):
     body = (
         f'<h1>Habilidades — {escape(game_data.CLASSES[session.class_index][0])}</h1>'
         f'<p>Nível {session.level}; mana {session.battle.mana}%.</p>'
+        f'<p>Habilidade equipada: <b>{escape(equipped["name"])}</b>.</p>'
+        '<p>COMO USAR: toque em EQUIPAR numa habilidade desbloqueada; isso só a '
+        'seleciona, não ativa o efeito. Volte ao combate e combine runas M até '
+        'a mana chegar a 100%. Então use o link USAR HABILIDADE que aparecerá.</p>'
     )
     text = notice or session.message
     if text:
@@ -499,7 +516,7 @@ def skill_page(token, session, notice=""):
         if skill["level"] > session.level:
             body += '<p>Ainda bloqueada.</p>'
         elif skill["id"] == equipped["id"]:
-            body += '<p>Equipada.</p>'
+            body += '<p>EQUIPADA — pronta para usar quando a mana chegar a 100%.</p>'
         else:
             body += (
                 f'<p><a href="{b40_action_href(token, session, "equip_skill", skill=skill["id"])}">'
@@ -561,6 +578,11 @@ def battle_page(token, session, notice="", selected=None):
         f'<p><a href="{b40_action_href(token, session, "inventory")}">INVENTÁRIO</a> | '
         f'<a href="{b40_action_href(token, session, "skills")}">HABILIDADES</a></p>'
     )
+    if state.hp > 0 and state.enemy_hp > 0 and state.mana < 100:
+        body += (
+            f'<p>Habilidade equipada: {escape(skill["name"])}. Combine runas M '
+            'para carregar a mana até 100% e liberar o uso.</p>'
+        )
     body += message
     if state.hp <= 0 or state.enemy_hp <= 0:
         result = "DERROTA" if state.hp <= 0 else "VITÓRIA"
@@ -605,10 +627,12 @@ def battle_page(token, session, notice="", selected=None):
     body += '</tbody></table>'
     if selected is not None:
         pos = selected
-        body += (f'<p>Runa {state.board[pos]} - linha {pos // size + 1}, coluna {pos % size + 1}</p>'
-                 '<table class="directions-pad" border="0" cellpadding="0" '
-                 'cellspacing="0" width="100%"><tbody>')
+        body += (
+            f'<p>Runa {rune_glyph(state.board[pos])} - linha {pos // size + 1}, '
+            f'coluna {pos % size + 1}</p>'
+        )
         controls = {}
+        wildcard_available = False
         for direction, mark in (("up", "^"), ("left", "<"), ("right", ">"), ("down", "v")):
             neighbor = game_rules.adjacent_position(pos, direction, size)
             if neighbor is None:
@@ -617,10 +641,21 @@ def battle_page(token, session, notice="", selected=None):
                 wildcard_in_move = game_rules.SPECIAL_RUNE in (
                     state.board[pos], state.board[neighbor],
                 )
+                wildcard_available = wildcard_available or wildcard_in_move
                 controls[direction] = campaign_direction_control(
                     token, session, pos, direction, mark,
                     wildcard_in_move,
                 )
+        if wildcard_available:
+            body += (
+                '<p>CORINGA (*): escolha qual runa ele vai representar. '
+                'A = ataque | D = defesa | V = cura | M = mana. '
+                'As opcoes ficam abaixo da seta correspondente.</p>'
+            )
+        body += (
+            '<table class="directions-pad" border="0" cellpadding="0" '
+            'cellspacing="0" width="100%"><tbody>'
+        )
         body += (
             '<tr><td class="direction-empty" width="33%" align="center">&nbsp;</td>'
             f'<td class="direction-control" width="33%" align="center">{controls["up"]}</td>'
@@ -634,9 +669,16 @@ def battle_page(token, session, notice="", selected=None):
             '<td class="direction-empty" width="33%" align="center">&nbsp;</td></tr>'
             '</tbody></table>'
         )
-    if state.mana == 100:
-        body += f'<p><a href="{b40_action_href(token, session, "skill")}">USAR {escape(skill["name"])}</a></p>'
-    body += '<p>A, D, V e M: ataque, defesa, cura e mana. Ao trocar *, escolha a runa que ele representa.</p>'
+    if state.mana == 100 and state.hp > 0 and state.enemy_hp > 0:
+        body += (
+            f'<p><a href="{b40_action_href(token, session, "skill")}">'
+            f'USAR HABILIDADE: {escape(skill["name"])} (mana 100%)</a></p>'
+        )
+    body += (
+        f'<p>{rune_glyph("A")} = ataque | {rune_glyph("D")} = defesa | '
+        f'{rune_glyph("V")} = cura | {rune_glyph("M")} = mana | '
+        f'{rune_glyph("*")} = coringa</p>'
+    )
     return page(body)
 
 

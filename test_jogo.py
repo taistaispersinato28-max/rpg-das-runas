@@ -1303,6 +1303,71 @@ class ServerTests(unittest.TestCase):
             "token": token, "revision": 4,
         })[0], 400)
 
+    def test_skill_get_flow_explains_equipping_and_using_at_full_mana(self):
+        token, session = self.campaign_token()
+        session.level = 2
+        initial_html = servidor.battle_page(token, session)
+        equipped_name = servidor.current_skill(session)["name"]
+        self.assertIn(f"Habilidade equipada: {equipped_name}", initial_html)
+        self.assertIn("Combine runas M", initial_html)
+        self.assertNotIn("USAR HABILIDADE:", initial_html)
+
+        status, skills_html, _ = servidor.get_response(
+            self.campaign_link("/b40", token, session, action="skills"),
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("EQUIPAR", skills_html)
+        self.assertIn("isso só a seleciona, não ativa o efeito", skills_html)
+        self.assertIn("toque em EQUIPAR", skills_html)
+        self.assertIn("EQUIPADA — pronta", skills_html)
+
+        equip_url = self.campaign_link(
+            "/b40", token, session, action="equip_skill", skill="skill:0:1",
+        )
+        status, skills_html, _ = servidor.get_response(equip_url)
+        self.assertEqual(status, 200)
+        self.assertEqual(session.skill_id, "skill:0:1")
+        self.assertIn("Ação Precisa de Agricultor equipada", skills_html)
+        self.assertEqual(servidor.get_response(equip_url)[0], 409)
+
+        status, battle_html, _ = servidor.get_response(
+            self.campaign_link("/b40", token, session, action="return"),
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("Habilidade equipada: Ação Precisa de Agricultor", battle_html)
+        self.assertNotIn("USAR HABILIDADE:", battle_html)
+        session.battle = rules.replace(
+            session.battle, mana=100, enemy_hp=100, enemy_max=100,
+        )
+        battle_html = servidor.battle_page(token, session)
+        self.assertIn(
+            "USAR HABILIDADE: Ação Precisa de Agricultor (mana 100%)",
+            battle_html,
+        )
+
+        use_url = self.campaign_link("/b40", token, session, action="skill")
+        status, battle_html, _ = servidor.get_response(use_url)
+        self.assertEqual(status, 200)
+        self.assertIn("Ação Precisa de Agricultor usada", battle_html)
+        self.assertEqual(session.battle.mana, 0)
+        self.assertNotIn("USAR HABILIDADE:", battle_html)
+        self.assertEqual(servidor.get_response(use_url)[0], 409)
+        unchanged = session.battle
+        status, battle_html, _ = servidor.get_response(
+            self.campaign_link("/b40", token, session, action="skill"),
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(session.battle, unchanged)
+        self.assertIn("Habilidade indisponível.", battle_html)
+
+        session.battle = rules.replace(session.battle, enemy_hp=0)
+        finished_html = servidor.battle_page(token, session)
+        self.assertNotIn("USAR HABILIDADE:", finished_html)
+        status, _, _ = servidor.get_response(
+            self.campaign_link("/b40", token, session, action="skill"),
+        )
+        self.assertEqual(status, 400)
+
     def test_encounters_scale_rewards_and_regions_over_time(self):
         session = servidor.new_session(0, (6, 0, 0, 0, 0))
         first = servidor.encounter_stats(session)
@@ -1352,7 +1417,7 @@ class ServerTests(unittest.TestCase):
                 session.selected = board.index(rules.SPECIAL_RUNE)
                 html = servidor.battle_page(token, session)
                 self.assertIn(f"Tabuleiro {size}x{size}", html)
-                self.assertIn("Ao trocar *", html)
+                self.assertIn("CORINGA (*): escolha qual runa", html)
                 self.assertIn("wildcard_choice=", html)
                 board_html = re.search(
                     r'<table class="tabuleiro".*?</table>', html, re.DOTALL,
@@ -1768,6 +1833,12 @@ class ServerTests(unittest.TestCase):
             self.campaign_link("/board", token, session, position=position),
         )
         self.assertEqual(status, 200)
+        self.assertIn("CORINGA (*): escolha qual runa", html)
+        self.assertIn("A = ataque | D = defesa | V = cura | M = mana", html)
+        for choice in rules.SYMBOLS:
+            self.assertIn(
+                f"direction={direction}&amp;wildcard_choice={choice}", html,
+            )
         self.assertIn('wildcard_choice=A', html)
         self.assertIn('wildcard_choice=D', html)
         self.assertIn('wildcard_choice=V', html)
@@ -1793,6 +1864,40 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Combinação válida", html)
         self.assertEqual(session.battle.turn, 1)
+
+        normal_position = next(
+            pos for pos, rune_at_pos in enumerate(board)
+            if rune_at_pos != rules.SPECIAL_RUNE
+            and all(
+                (neighbor := rules.adjacent_position(pos, candidate_direction)) is None
+                or board[neighbor] != rules.SPECIAL_RUNE
+                for candidate_direction in rules.MOVE_DELTAS
+            )
+        )
+        session.battle = rules.replace(session.battle, board=board)
+        status, normal_html, _ = servidor.get_response(
+            self.campaign_link(
+                "/board", token, session, position=normal_position,
+            ),
+        )
+        self.assertEqual(status, 200)
+        self.assertNotIn("CORINGA (*):", normal_html)
+        self.assertNotIn("wildcard_choice=", normal_html)
+
+    def test_campaign_rune_colors_only_style_the_letters_and_keep_labels(self):
+        token, session = self.campaign_token()
+        html = servidor.battle_page(token, session)
+        for rune, color in servidor.RUNE_COLORS.items():
+            with self.subTest(rune=rune):
+                self.assertIn(
+                    f'<span style="color:{color}">{rune}</span>',
+                    html,
+                )
+        board_html = re.search(
+            r'<table class="tabuleiro".*?</table>', html, re.DOTALL,
+        ).group(0)
+        self.assertEqual(board_html.count("<td"), 16)
+        self.assertNotIn("bgcolor", board_html)
 
     def test_campaign_get_access_logs_redact_session_token(self):
         token, session = self.campaign_token()
@@ -1857,13 +1962,13 @@ class ServerTests(unittest.TestCase):
             gerar.battle_enemy_art(index, enemy["name"])
             for index, enemy in enumerate(game_data.DYNAMIC_ENCOUNTERS)
         ]
-        self.assertEqual(len(set(portraits)), len(game_data.DYNAMIC_ENCOUNTERS))
         category_examples = (
             ("Elemental de Poeira", ".-*-."), ("Serpe do Brejo", "/~~~"),
             ("A Fênix de Inverno", "/\\_v"), ("O Leviatã Submerso", ".-<o>"),
             ("Vespa Rubra", "(o o)"), ("Golem de Cascalho", "+----+"),
             ("Fantasma do Moinho", ".----"),
-            ("Mãe-Raiz, Senhora do Bosque", "( o_o )"), ("Orc Batedor", "/(O)\\"),
+            ("Mãe-Raiz, Senhora do Bosque", "(o_o)"), ("Orc Batedor", "/(O)\\"),
+            ("Rato de Cinzas", "(o.o )"),
         )
         for name, signature in category_examples:
             index = next(
@@ -1873,9 +1978,10 @@ class ServerTests(unittest.TestCase):
             self.assertIn(signature, portraits[index])
         for index, (enemy, art) in enumerate(zip(game_data.DYNAMIC_ENCOUNTERS, portraits)):
             with self.subTest(enemy=enemy["name"]):
+                self.assertTrue(art.strip())
                 self.assertTrue(art.isascii())
                 self.assertLessEqual(max(map(len, art.splitlines())), 14)
-                self.assertIn(f"{'B' if enemy['is_boss'] else 'C'}{index + 1:03d}", art)
+                self.assertIsNone(re.search(r"\b[CB]\d{3}\b", art))
                 self.assertEqual(art.startswith("   ^^^\n"), enemy["is_boss"])
 
     def test_selected_player_stays_the_same_when_a_boss_replaces_the_enemy(self):
@@ -1887,6 +1993,10 @@ class ServerTests(unittest.TestCase):
         ).group(1)
         self.assertIn("PERSONAGEM: Guerreiro", initial_page)
         initial_enemy = servidor.encounter_stats(session)["name"]
+        self.assertIn(
+            f'<pre>{escape(gerar.battle_enemy_art(session.enemy_index, initial_enemy))}</pre>',
+            initial_page,
+        )
 
         session.victories = 5
         session.level = 8

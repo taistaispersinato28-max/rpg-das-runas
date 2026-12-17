@@ -2,7 +2,7 @@ RELATÓRIO DE TESTES — RPG DAS RUNAS
 Data da geração: 17/12/2026
 
 ESCOPO: TUTORIAL HTML ESTÁTICO GERADO E TESTES AUTOMATIZADOS DO SERVIDOR DA CAMPANHA PYTHON.
-RESULTADO GERAL: TESTES LOCAIS DO TUTORIAL E DA CAMPANHA APROVADOS; PAGES PUBLICADO; O TESTE PÚBLICO DETECTOU QUE O RENDER AINDA NÃO SERVE A NAVEGAÇÃO GET NOVA; TESTE FÍSICO NO APARELHO-CLONE PENDENTE
+RESULTADO GERAL: TESTES LOCAIS DO TUTORIAL E DA CAMPANHA APROVADOS; A PUBLICAÇÃO DAS ALTERAÇÕES DESTA REVISÃO E O TESTE FÍSICO NO APARELHO-CLONE AINDA ESTÃO PENDENTES
 
 CONTEÚDO
 - 50 classes.
@@ -64,7 +64,7 @@ TESTES
 - .nojekyll e manifest.json estão presentes.
 
 SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
-- 66 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
+- 68 testes automatizados cobrem regras Match-3, tabuleiros 4x4/5x5/6x6, coringa,
   habilidades, 200 fichas de inimigos/chefes, equipamentos, sessões e rotas HTTP.
 - Todas as telas de sessão da campanha agora geram links GET por padrão:
   combate, inventário, habilidades, mercador, vitória, habilidades de combate,
@@ -76,7 +76,19 @@ SERVIDOR DINÂMICO (RENDER; TESTE PÚBLICO VIA WORKFLOW)
   mercador são verificadas sem formulários ou botões de envio POST.
 - O token e a revisão seguem nos links GET; o servidor continua validando
   sessão, ação, item, nível, classe e revisão antes de alterar o estado.
-- A suíte completa mais recente executou 66 testes em Python 3 e passou.
+- A suíte completa mais recente executou 68 testes em Python 3 e passou.
+- As habilidades agora explicam a diferença entre equipar e usar; o link para
+  ativação aparece somente durante combate, com mana cheia e habilidade disponível.
+- As telas da campanha explicam o uso do coringa quando ele participa de uma troca;
+  as escolhas A/D/V/M permanecem vinculadas à direção correspondente.
+- As runas da campanha têm cores inline, mantendo os glifos e rótulos legíveis sem
+  depender da cor para identificar cada tipo.
+- Os retratos inimigos não exibem códigos internos; silhuetas podem ser
+  compartilhadas por família e chefes mantêm a marca `^^^`.
+- Após essas alterações, `python -m unittest -v test_jogo` passou com 68 testes;
+  `GAME_URL=https://rpg-das-runas-taistaispersinato28-max.onrender.com python gerar.py`
+  e a mesma variável em `python verificar.py` também passaram. O teste público
+  pós-publicação ainda precisa ser executado.
 - Formulários URL-encoded foram simulados com cabeçalho normal, charset,
   Content-Type ausente, separador final e ordem diferente. Formulários text/plain
   foram simulados como campos por linhas CRLF e LF, inclusive pela interface WSGI.

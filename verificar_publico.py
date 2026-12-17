@@ -205,6 +205,8 @@ def check(portal, campaign):
         raise ValueError("O retrato do Agricultor não corresponde ao tutorial.")
     if "<form" in html or 'action=inventory' not in html or 'action=skills' not in html:
         raise ValueError("A batalha não oferece navegação GET automática para as telas.")
+    if "Habilidade equipada:" not in html or "Combine runas M" not in html:
+        raise ValueError("A batalha não explica como carregar e usar a habilidade.")
     inventory_url = urljoin(
         campaign,
         campaign_link(html, "/b40", action="inventory"),
@@ -240,6 +242,9 @@ def check(portal, campaign):
     )
     if any(portrait not in html for portrait in portraits):
         raise ValueError("Retrato ASCII do jogador ou do inimigo não aparece no combate público.")
+    enemy_portrait = gerar.battle_enemy_art(0, "Rato de Cinzas")
+    if re.search(r"\b[CB]\d{3}\b", enemy_portrait):
+        raise ValueError("O retrato do inimigo contém um código interno.")
     if "<script" in html.lower():
         raise ValueError("A página pública de combate contém JavaScript.")
 
@@ -354,8 +359,14 @@ def check(portal, campaign):
     if urlsplit(select_url).netloc != urlsplit(campaign).netloc:
         raise ValueError(f"Seleção de peça saiu do host da campanha: {select_url}")
     selected_html = request(select_url)
+    plain_selection = f"<b>[{board[position]}]</b>" in selected_html
+    colored_selection = re.search(
+        rf'<b>\[<span style="color:#[0-9a-fA-F]{{6}}">'
+        rf'{re.escape(board[position])}</span>\]</b>',
+        selected_html,
+    )
     if (
-        f"<b>[{board[position]}]</b>" not in selected_html
+        not (plain_selection or colored_selection)
         or "directions-pad" not in selected_html
     ):
         raise ValueError(f"Seleção da peça não mostrou a posição e as setas: {select_url}")
