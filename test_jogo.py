@@ -373,6 +373,21 @@ class ServerTests(unittest.TestCase):
             ):
                 verificar_publico.request("https://game.example/tutorial?position=0")
 
+    def test_public_check_can_read_expected_validation_status(self):
+        error = HTTPError(
+            "https://game.example/start?class=0&FOR=1",
+            400,
+            "Bad Request",
+            {},
+            BytesIO(b"Distribuicao incompleta"),
+        )
+        with patch.object(verificar_publico, "urlopen", side_effect=error):
+            body = verificar_publico.request(
+                "https://game.example/start?class=0&FOR=1",
+                allow_status=(400,),
+            )
+        self.assertEqual(body, "Distribuicao incompleta")
+
     def test_tutorial_selection_route_shows_only_selected_pad_and_validates_moves(self):
         base = {
             "class": "0", "FOR": "6", "AGI": "0", "VIG": "0",
@@ -426,7 +441,9 @@ class ServerTests(unittest.TestCase):
         with patch.dict(os.environ, {"GAME_URL": campaign}):
             menu = gerar.game_entry_links()
 
-        def local_request(url, data=None, legacy=False, content_type=None, raw=None):
+        def local_request(
+            url, data=None, legacy=False, content_type=None, raw=None, allow_status=(),
+        ):
             if url == portal:
                 return menu
             if url == portal + "classes.html":

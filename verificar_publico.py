@@ -53,7 +53,7 @@ class Links(HTMLParser):
             self.current = None
 
 
-def request(url, data=None, legacy=False, content_type=None, raw=None):
+def request(url, data=None, legacy=False, content_type=None, raw=None, allow_status=()):
     body = raw if raw is not None else (None if data is None else urlencode(data).encode("utf-8"))
     headers = {"User-Agent": "RPG-das-Runas-verificacao/1.0"}
     if legacy:
@@ -65,6 +65,8 @@ def request(url, data=None, legacy=False, content_type=None, raw=None):
         with urlopen(req, timeout=90) as response:
             return response.read().decode("utf-8")
     except HTTPError as error:
+        if error.code in allow_status:
+            return error.read().decode("utf-8")
         raise ValueError(
             f"HTTP {error.code} requested={url} final={error.geturl()} "
             f"host={urlsplit(error.geturl()).netloc} path={urlsplit(error.geturl()).path}"
@@ -148,7 +150,7 @@ def check(portal, campaign):
             raise ValueError("Seleção pública com formulário legado não foi aceita.")
     html = request(urljoin(campaign, "/start?" + urlencode({
         "class": "0", "FOR": "1", "AGI": "0", "VIG": "0", "INT": "0", "ESP": "0",
-    })))
+    })), allow_status=(400,))
     if "Faltam 5 pontos" not in html or "COMEÇAR A AVENTURA" in html:
         raise ValueError("A ficha pública não preservou uma distribuição incompleta.")
     complete = {"class": "0", "FOR": "6", "AGI": "0", "VIG": "0", "INT": "0", "ESP": "0"}
