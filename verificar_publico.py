@@ -157,8 +157,11 @@ def check(portal, campaign):
     if 'href="/new-game">JOGAR' not in request(campaign):
         raise ValueError("Menu da campanha não encontrado.")
     menu_html = request(campaign)
-    if "VERSÃO B40 / NAVEGADOR ANTIGO" not in menu_html:
-        raise ValueError("O link manual de compatibilidade B40 não existe.")
+    if (
+        "VERSÃO B40 / NAVEGADOR ANTIGO" not in menu_html
+        or 'href="/b40-status"' not in menu_html
+    ):
+        raise ValueError("O acesso ao diagnóstico B40 não existe no menu.")
     b40_status = request(urljoin(campaign, "/b40-status"))
     if "Diagnóstico de compatibilidade B40" not in b40_status:
         raise ValueError("A página de diagnóstico B40 não respondeu.")
