@@ -297,6 +297,9 @@ def valid_game_url(value: str) -> str:
     if (
         parsed.scheme.lower() != "https"
         or not hostname
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
         or parsed.username is not None
         or parsed.password is not None
         or port == 0

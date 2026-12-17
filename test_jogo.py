@@ -7,6 +7,7 @@ import re
 import threading
 import unittest
 from http.server import HTTPServer
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from unittest.mock import patch
 
@@ -334,14 +335,16 @@ class ServerTests(unittest.TestCase):
         self.assertIn("JOGAR (TUTORIAL ESTÁTICO)", links)
         self.assertIn("aguarda publicação", links)
 
-        with patch.dict(os.environ, {"GAME_URL": "https://game.example/play?a=1&b=2"}):
+        with patch.dict(os.environ, {"GAME_URL": "https://game.example/"}):
             links = gerar.game_entry_links()
         self.assertIn("JOGAR (CAMPANHA DINÂMICA)", links)
-        self.assertIn("https://game.example/play?a=1&amp;b=2", links)
+        self.assertIn("https://game.example/", links)
         self.assertIn("TUTORIAL ESTÁTICO", links)
 
         for invalid in ("http://game.example", "https://user:pass@game.example",
-                        "https://game.example:99999", "https://localhost", "https://bad host"):
+                        "https://game.example:99999", "https://localhost", "https://bad host",
+                        "https://game.example/play", "https://game.example/?path=extra",
+                        "https://game.example/#fragment"):
             with self.subTest(invalid=invalid), patch.dict(os.environ, {"GAME_URL": invalid}):
                 self.assertIn("JOGAR (TUTORIAL ESTÁTICO)", gerar.game_entry_links())
 
@@ -354,6 +357,21 @@ class ServerTests(unittest.TestCase):
             verificar.verify_index_menu(links.replace(url, "classes.html"), url)
         with self.assertRaises(ValueError):
             verificar.verify_index_menu(links.replace("TUTORIAL ESTÁTICO", "OUTRO"), url)
+
+    def test_public_http_errors_report_requested_and_final_route(self):
+        error = HTTPError(
+            "https://game.example/tutorial?position=0",
+            404,
+            "Not Found",
+            {},
+            BytesIO(),
+        )
+        with patch.object(verificar_publico, "urlopen", side_effect=error):
+            with self.assertRaisesRegex(
+                ValueError,
+                r"HTTP 404 requested=.* final=.* host=game\.example path=/tutorial",
+            ):
+                verificar_publico.request("https://game.example/tutorial?position=0")
 
     def test_tutorial_selection_route_shows_only_selected_pad_and_validates_moves(self):
         base = {
@@ -402,7 +420,7 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(invalid_found)
         self.assertTrue(valid_found)
 
-    def test_public_check_follows_actual_forms_through_one_move(self):
+    def test_public_check_follows_static_links_and_tutorial_arrows(self):
         portal = "https://portal.example/"
         campaign = "https://game.example/"
         with patch.dict(os.environ, {"GAME_URL": campaign}):
@@ -412,7 +430,33 @@ class ServerTests(unittest.TestCase):
             if url == portal:
                 return menu
             if url == portal + "classes.html":
-                return "Escolha uma classe"
+                return (
+                    '<h1>Escolha uma classe</h1>'
+                    '<a href="classes/agricultor.html">Selecionar Agricultor</a>'
+                )
+            if url == portal + "classes/agricultor.html":
+                return '<a href="../fichas/agricultor/d-0-0-0-0-0.html">CONFIRMAR CLASSE</a>'
+            if url.startswith(portal + "fichas/agricultor/"):
+                distribution = re.search(r"d-([0-9-]+)\.html$", url).group(1)
+                used = sum(int(value) for value in distribution.split("-"))
+                if used < 6:
+                    return f'<a href="d-{used + 1}-0-0-0-0.html">+</a>'
+                return (
+                    '<a href="../../batalhas/agricultor/d-6-0-0-0-0.html">'
+                    'COMEÇAR A AVENTURA</a>'
+                )
+            if url == portal + "batalhas/agricultor/d-6-0-0-0-0.html":
+                board = rules.make_board("A", 1)[0]
+                pieces = []
+                for position, symbol in enumerate(board):
+                    query = urlencode({
+                        "class": 0, "FOR": 6, "AGI": 0, "VIG": 0,
+                        "INT": 0, "ESP": 0, "stage": 1, "position": position,
+                    })
+                    pieces.append(
+                        f'<a href="https://game.example/tutorial?{query}">{symbol}</a>'
+                    )
+                return "".join(pieces)
             self.assertTrue(url.startswith(campaign))
             if data is not None:
                 previous_content_type = self.content_type

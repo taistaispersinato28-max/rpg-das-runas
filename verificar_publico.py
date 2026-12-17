@@ -5,8 +5,8 @@ from html import escape
 import re
 import sys
 import time
-from urllib.error import URLError
-from urllib.parse import urlencode, urljoin
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 import game_rules
@@ -33,6 +33,26 @@ class Forms(HTMLParser):
             self.current = None
 
 
+class Links(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+        self.current = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.current = [dict(attrs).get("href", ""), ""]
+
+    def handle_data(self, data):
+        if self.current is not None:
+            self.current[1] += data
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.current is not None:
+            self.links.append((self.current[0], self.current[1].strip()))
+            self.current = None
+
+
 def request(url, data=None, legacy=False, content_type=None, raw=None):
     body = raw if raw is not None else (None if data is None else urlencode(data).encode("utf-8"))
     headers = {"User-Agent": "RPG-das-Runas-verificacao/1.0"}
@@ -41,8 +61,38 @@ def request(url, data=None, legacy=False, content_type=None, raw=None):
     elif content_type is not None:
         headers["Content-Type"] = content_type
     req = Request(url, data=body, headers=headers)
-    with urlopen(req, timeout=90) as response:
-        return response.read().decode("utf-8")
+    try:
+        with urlopen(req, timeout=90) as response:
+            return response.read().decode("utf-8")
+    except HTTPError as error:
+        raise ValueError(
+            f"HTTP {error.code} requested={url} final={error.geturl()} "
+            f"host={urlsplit(error.geturl()).netloc} path={urlsplit(error.geturl()).path}"
+        ) from error
+
+
+def links_for(html):
+    parser = Links()
+    parser.feed(html)
+    return parser.links
+
+
+def link_by_text(html, text):
+    return next(href for href, label in links_for(html) if label == text)
+
+
+def tutorial_board(html):
+    board = [None] * 16
+    for href, symbol in links_for(html):
+        query = parse_qs(urlsplit(href).query)
+        if "position" not in query or len(symbol) != 1 or symbol not in "ADVM*":
+            continue
+        position = int(query["position"][0])
+        if 0 <= position < len(board) and "direction" not in query:
+            board[position] = symbol
+    if any(symbol is None for symbol in board):
+        raise ValueError("Tabuleiro do tutorial público não foi encontrado.")
+    return tuple(board)
 
 
 def form_for(html, action, required_field=None):
@@ -117,6 +167,92 @@ def check(portal, campaign):
             raise ValueError("Retrato ASCII do jogador ou do inimigo não aparece no combate público.")
     if "<script" in html.lower():
         raise ValueError("A página pública de combate contém JavaScript.")
+
+    classes_url = urljoin(portal, "classes.html")
+    classes_html = request(classes_url)
+    class_url = urljoin(classes_url, link_by_text(classes_html, "Selecionar Agricultor"))
+    class_html = request(class_url)
+    fiche_url = urljoin(class_url, link_by_text(class_html, "CONFIRMAR CLASSE"))
+    points = 0
+    while points < 6:
+        fiche_html = request(fiche_url)
+        next_href = next(
+            href for href, label in links_for(fiche_html)
+            if label == "+" and f"d-{points + 1}-0-0-0-0.html" in href
+        )
+        fiche_url = urljoin(fiche_url, next_href)
+        points += 1
+    fiche_html = request(fiche_url)
+    battle_url = urljoin(fiche_url, link_by_text(fiche_html, "COMEÇAR A AVENTURA"))
+    battle_html = request(battle_url)
+    piece_url = next(
+        urljoin(battle_url, href)
+        for href, _ in links_for(battle_html)
+        if urlsplit(href).path == "/tutorial"
+    )
+    if (
+        urlsplit(piece_url).scheme != urlsplit(campaign).scheme
+        or urlsplit(piece_url).netloc != urlsplit(campaign).netloc
+        or urlsplit(piece_url).path != "/tutorial"
+    ):
+        raise ValueError(
+            f"Peça do tutorial aponta para host inesperado: {piece_url} "
+            f"(campanha={campaign})"
+        )
+    tutorial_html = request(piece_url)
+    if "directions-pad" not in tutorial_html or tutorial_html.count(
+        'class="direction-disabled"'
+    ) != 2:
+        raise ValueError(f"Seleção de peça no canto não mostrou setas corretas: {piece_url}")
+    tutorial_board_state = tutorial_board(tutorial_html)
+    moves = []
+    for position, symbol in enumerate(tutorial_board_state):
+        if symbol == game_rules.SPECIAL_RUNE:
+            continue
+        for direction in game_rules.MOVE_DELTAS:
+            neighbor = game_rules.adjacent_position(position, direction)
+            if neighbor is None or tutorial_board_state[neighbor] == game_rules.SPECIAL_RUNE:
+                continue
+            valid = game_rules.attempt_move(tutorial_board_state, position, direction)[1]
+            moves.append((position, direction, valid))
+    valid_move = next((move for move in moves if move[2]), None)
+    invalid_move = next((move for move in moves if not move[2]), None)
+    if valid_move is None or invalid_move is None:
+        raise ValueError(f"Tutorial público não oferece setas válidas e inválidas: {piece_url}")
+
+    def direction_url(position, direction):
+        selected_href = ""
+        for href, symbol in links_for(tutorial_html):
+            query = parse_qs(urlsplit(href).query)
+            if (
+                symbol in "ADVM*"
+                and query.get("position") == [str(position)]
+                and "direction" not in query
+            ):
+                selected_href = href
+                break
+        if not selected_href:
+            raise ValueError(f"Peça não encontrada no tutorial público: posição {position}")
+        selected_html = request(urljoin(campaign, selected_href))
+        return urljoin(
+            campaign,
+            next(
+                href for href, label in links_for(selected_html)
+                if label in ("^", "v", "<", ">")
+                and parse_qs(urlsplit(href).query).get("direction") == [direction]
+            ),
+        )
+
+    position, direction, _ = invalid_move
+    invalid_url = direction_url(position, direction)
+    invalid_html = request(invalid_url)
+    if "Combinação inválida" not in invalid_html or "Etapa 1/6" not in invalid_html:
+        raise ValueError(f"Seta inválida do tutorial não respondeu como esperado: {invalid_url}")
+    position, direction, _ = valid_move
+    valid_url = direction_url(position, direction)
+    valid_html = request(valid_url)
+    if "Combinação válida" not in valid_html or "Etapa 2/6" not in valid_html:
+        raise ValueError(f"Seta válida do tutorial não avançou: {valid_url}")
 
     before_invalid = battle_snapshot(html)
     invalid_move = next(
