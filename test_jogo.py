@@ -309,6 +309,20 @@ class ServerTests(unittest.TestCase):
         response = self.conn.getresponse()
         return response.status, response.getheader("Content-Type"), response.read()
 
+    def campaign_token(self, session=None):
+        session = session or servidor.new_session(0, (6, 0, 0, 0, 0))
+        token = "T" * 43
+        servidor.SESSIONS[token] = session
+        return token, session
+
+    def campaign_link(self, path, token, session, **values):
+        query = urlencode({
+            "token": token,
+            "revision": session.revision,
+            **values,
+        })
+        return f"{path}?{query}"
+
     def wsgi_request(self, method, path, data=None, raw=None):
         raw = urlencode(data or {}).encode("utf-8") if raw is None else raw
         parsed_path = urlsplit(path)
@@ -515,7 +529,7 @@ class ServerTests(unittest.TestCase):
             "action": "select", "position": 10, "token": token, "revision": 0,
         })
         self.assertEqual(status, 200)
-        self.assertIn('name="wildcard_choice"', html)
+        self.assertIn("wildcard_choice=", html)
         status, html = self.post({
             "action": "move", "direction": "right", "wildcard_choice": "A",
             "token": token, "revision": 1,
@@ -1328,8 +1342,225 @@ class ServerTests(unittest.TestCase):
                 session.selected = board.index(rules.SPECIAL_RUNE)
                 html = servidor.battle_page(token, session)
                 self.assertIn(f"Tabuleiro {size}x{size}", html)
-                self.assertIn('name="wildcard_choice" required', html)
-                self.assertEqual(html.count("<tr>"), size)
+                self.assertIn("Ao trocar *", html)
+                self.assertIn("wildcard_choice=", html)
+                board_html = re.search(
+                    r'<table class="board".*?</table>', html, re.DOTALL,
+                ).group(0)
+                self.assertEqual(board_html.count("<tr>"), size)
+                self.assertEqual(board_html.count("<td>"), size * size)
+
+    def test_campaign_board_selection_uses_a_grid_and_does_not_change_game_state(self):
+        token, session = self.campaign_token()
+        for size in (4, 5, 6):
+            board = rules.make_playable_board(
+                random.Random(size), size=size, with_wildcard=True,
+            )
+            session.battle = rules.replace(session.battle, board=board)
+            session.revision = 0
+            for position, disabled_count in (
+                (0, 2), (size, 1), (size + 1, 0),
+            ):
+                with self.subTest(size=size, position=position):
+                    before = session.battle
+                    progress = (
+                        session.class_index, session.distribution, session.xp,
+                        session.level, session.coins, session.attribute_points,
+                        session.weapon_id, session.relic_id, session.skill_id,
+                        session.victories, tuple(session.inventory_weapons),
+                        tuple(session.inventory_relics), session.enemy_index,
+                    )
+                    status, html, _ = servidor.get_response(
+                        self.campaign_link(
+                            "/board", token, session, position=position,
+                        ),
+                    )
+                    self.assertEqual(status, 200)
+                    board_html = re.search(
+                        r'<table class="board".*?</table>', html, re.DOTALL,
+                    ).group(0)
+                    self.assertEqual(board_html.count("<tr>"), size)
+                    self.assertEqual(board_html.count("<td>"), size * size)
+                    self.assertIn('border="1" rules="all"', board_html)
+                    self.assertEqual(board_html.count('class="selected"'), 1)
+                    self.assertEqual(html.count('class="direction-disabled"'), disabled_count)
+                    directions_html = re.search(
+                        r'<table class="directions-pad".*?</table>', html, re.DOTALL,
+                    ).group(0)
+                    self.assertEqual(directions_html.count("<tr>"), 3)
+                    self.assertEqual(directions_html.count("<td"), 9)
+                    self.assertIn('href="/move?', html)
+                    self.assertNotIn('name="position"', html)
+                    self.assertNotIn("<button", board_html)
+                    self.assertEqual(session.battle, before)
+                    self.assertEqual(session.revision, 0)
+                    self.assertIsNone(session.selected)
+                    self.assertEqual(progress, (
+                        session.class_index, session.distribution, session.xp,
+                        session.level, session.coins, session.attribute_points,
+                        session.weapon_id, session.relic_id, session.skill_id,
+                        session.victories, tuple(session.inventory_weapons),
+                        tuple(session.inventory_relics), session.enemy_index,
+                    ))
+                    self.assertIn("HP:", html)
+                    self.assertIn("INIMIGO:", html)
+                    self.assertIn("PERSONAGEM:", html)
+                    status, headers, body = self.wsgi_request(
+                        "GET",
+                        self.campaign_link(
+                            "/board", token, session, position=position,
+                        ),
+                    )
+                    self.assertEqual(status, 200)
+                    self.assertEqual(headers["Cache-Control"], "no-store")
+                    self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+                    self.assertIn("directions-pad", body)
+
+    def test_campaign_get_moves_preserve_invalid_state_and_reject_replays(self):
+        board, left, right, _, _ = rules.make_board("M", 5)
+        session = servidor.new_session(0, (6, 0, 0, 0, 0))
+        session.battle = rules.replace(
+            session.battle, board=board, enemy_hp=100, enemy_max=100,
+        )
+        token, session = self.campaign_token(session)
+        invalid = next(
+            (position, direction)
+            for position in range(len(board))
+            for direction in rules.MOVE_DELTAS
+            if rules.adjacent_position(position, direction) is not None
+            and not rules.attempt_move(board, position, direction)[1]
+        )
+        before = session.battle
+        progress = (
+            session.class_index, session.distribution, session.xp, session.level,
+            session.coins, session.attribute_points, session.weapon_id,
+            session.relic_id, session.skill_id, session.victories,
+            tuple(session.inventory_weapons), tuple(session.inventory_relics),
+            session.enemy_index,
+        )
+        selected_url = self.campaign_link(
+            "/board", token, session, position=invalid[0],
+        )
+        status, selected_html, _ = servidor.get_response(selected_url)
+        self.assertEqual(status, 200)
+        self.assertIn("directions-pad", selected_html)
+        self.assertEqual(session.battle, before)
+        self.assertEqual(session.revision, 0)
+        self.assertIsNone(session.selected)
+
+        invalid_url = self.campaign_link(
+            "/move", token, session, position=invalid[0], direction=invalid[1],
+        )
+        status, html, _ = servidor.get_response(invalid_url)
+        self.assertEqual(status, 200)
+        self.assertIn("Combinação inválida. Nenhuma peça foi movida.", html)
+        self.assertEqual(session.battle, before)
+        self.assertEqual(session.revision, 1)
+        self.assertEqual(progress, (
+            session.class_index, session.distribution, session.xp, session.level,
+            session.coins, session.attribute_points, session.weapon_id,
+            session.relic_id, session.skill_id, session.victories,
+            tuple(session.inventory_weapons), tuple(session.inventory_relics),
+            session.enemy_index,
+        ))
+        status, _, _ = servidor.get_response(invalid_url)
+        self.assertEqual(status, 409)
+        self.assertEqual(session.battle, before)
+        self.assertEqual(session.revision, 1)
+
+        valid_direction = "right" if right == left + 1 else "down"
+        valid_url = self.campaign_link(
+            "/move", token, session, position=left, direction=valid_direction,
+        )
+        status, selected_html, _ = servidor.get_response(
+            self.campaign_link("/board", token, session, position=left),
+        )
+        self.assertEqual(status, 200)
+        self.assertIn(
+            valid_url.split("?", 1)[1].replace("&", "&amp;"),
+            selected_html,
+        )
+        before_valid = session.battle
+        with patch.object(servidor, "RNG", random.Random(2)):
+            status, html, _ = servidor.get_response(valid_url)
+        self.assertEqual(status, 200)
+        self.assertIn("Combinação válida", html)
+        self.assertEqual(session.battle.turn, before_valid.turn + 1)
+        self.assertNotEqual(session.battle.board, before_valid.board)
+        after_valid = session.battle
+        status, _, _ = servidor.get_response(valid_url)
+        self.assertEqual(status, 409)
+        self.assertEqual(session.battle, after_valid)
+
+    def test_campaign_wildcard_links_offer_only_valid_choices(self):
+        candidate = None
+        for seed in range(100):
+            board = rules.make_playable_board(
+                random.Random(seed), with_wildcard=True,
+            )
+            for position in range(len(board)):
+                for direction in rules.MOVE_DELTAS:
+                    neighbor = rules.adjacent_position(position, direction)
+                    if neighbor is None or rules.SPECIAL_RUNE not in (
+                        board[position], board[neighbor],
+                    ):
+                        continue
+                    for rune in rules.SYMBOLS:
+                        if rules.attempt_move(board, position, direction, rune)[1]:
+                            candidate = board, position, direction, rune
+                            break
+                    if candidate:
+                        break
+                if candidate:
+                    break
+            if candidate:
+                break
+        self.assertIsNotNone(candidate)
+        board, position, direction, rune = candidate
+        session = servidor.new_session(0, (6, 0, 0, 0, 0))
+        session.battle = rules.replace(
+            session.battle, board=board, enemy_hp=100, enemy_max=100,
+        )
+        token, session = self.campaign_token(session)
+        status, html, _ = servidor.get_response(
+            self.campaign_link("/board", token, session, position=position),
+        )
+        self.assertEqual(status, 200)
+        self.assertIn('wildcard_choice=A', html)
+        self.assertIn('wildcard_choice=D', html)
+        self.assertIn('wildcard_choice=V', html)
+        self.assertIn('wildcard_choice=M', html)
+        self.assertNotIn('<select name="wildcard_choice"', html)
+        before = session.battle
+        status, html, _ = servidor.get_response(
+            self.campaign_link(
+                "/move", token, session, position=position, direction=direction,
+            ),
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("Escolha a runa que o * representa", html)
+        self.assertEqual(session.battle, before)
+        self.assertEqual(session.revision, 0)
+        with patch.object(servidor, "RNG", random.Random(5)):
+            status, html, _ = servidor.get_response(
+                self.campaign_link(
+                    "/move", token, session, position=position, direction=direction,
+                    wildcard_choice=rune,
+                ),
+            )
+        self.assertEqual(status, 200)
+        self.assertIn("Combinação válida", html)
+        self.assertEqual(session.battle.turn, 1)
+
+    def test_campaign_get_access_logs_redact_session_token(self):
+        token, session = self.campaign_token()
+        path = self.campaign_link("/board", token, session, position=0)
+        with self.assertLogs("servidor", level="INFO") as logs:
+            status, _, body = self.get(path)
+        self.assertEqual(status, 200)
+        self.assertIn(b"directions-pad", body)
+        self.assertNotIn(token, "\n".join(logs.output))
+        self.assertIn("[query redacted]", "\n".join(logs.output))
 
     def test_battle_displays_ascii_scene_for_every_region(self):
         session = servidor.new_session(0, (6, 0, 0, 0, 0))

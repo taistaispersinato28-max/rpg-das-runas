@@ -109,12 +109,33 @@ def form_for(html, action, required_field=None):
 
 
 def board_from(html):
-    pieces = re.findall(r'name="position" value="(\d+)"[^>]*aria-label="Runa ([ADVM*]),', html)
-    if len(pieces) not in (16, 25, 36):
+    board = [None] * 36
+    for href, symbol in links_for(html):
+        parsed = urlsplit(href)
+        query = parse_qs(parsed.query)
+        if parsed.path != "/board" or len(symbol) != 1 or symbol not in "ADVM*":
+            continue
+        position = int(query.get("position", ["-1"])[0])
+        if 0 <= position < len(board):
+            board[position] = symbol
+    populated = [symbol for symbol in board if symbol is not None]
+    if len(populated) not in (16, 25, 36):
         raise ValueError("Tabuleiro da campanha não encontrado.")
-    if [int(pos) for pos, _ in pieces] != list(range(len(pieces))):
+    size = int(len(populated) ** 0.5)
+    if size * size != len(populated) or any(
+        symbol is None for symbol in board[:size * size]
+    ):
         raise ValueError("Posições do tabuleiro público estão inconsistentes.")
-    return tuple(symbol for _, symbol in pieces)
+    return tuple(board[:size * size])
+
+
+def campaign_link(html, path, **expected):
+    for href, _ in links_for(html):
+        parsed = urlsplit(href)
+        query = parse_qs(parsed.query)
+        if parsed.path == path and all(query.get(key) == [str(value)] for key, value in expected.items()):
+            return href
+    raise ValueError(f"Link {path} não encontrado para {expected}.")
 
 
 def battle_snapshot(html):
@@ -256,45 +277,81 @@ def check(portal, campaign):
     if "Combinação válida" not in valid_html or "Etapa 2/6" not in valid_html:
         raise ValueError(f"Seta válida do tutorial não avançou: {valid_url}")
 
-    before_invalid = battle_snapshot(html)
-    invalid_move = next(
-        (
-            (position, direction)
-            for position in range(len(board))
-            for direction in game_rules.MOVE_DELTAS
-            if board[position] != game_rules.SPECIAL_RUNE
-            and (neighbor := game_rules.adjacent_position(position, direction)) is not None
-            and board[neighbor] != game_rules.SPECIAL_RUNE
-            and not game_rules.attempt_move(board, position, direction)[1]
-        ),
-        None,
-    )
+    initial_battle = battle_snapshot(html)
+    invalid_move = None
+    for position in range(len(board)):
+        if board[position] == game_rules.SPECIAL_RUNE:
+            continue
+        for direction in game_rules.MOVE_DELTAS:
+            neighbor = game_rules.adjacent_position(position, direction)
+            if (
+                neighbor is not None
+                and board[neighbor] != game_rules.SPECIAL_RUNE
+                and not game_rules.attempt_move(board, position, direction)[1]
+            ):
+                invalid_move = position, direction
+                break
+        if invalid_move:
+            break
     if invalid_move is None:
         raise ValueError("Não foi encontrada troca inválida para testar.")
     position, direction = invalid_move
-    html = request(root, {**form_for(html, "select"), "position": str(position)})
-    move = form_for(html, "move")
-    move["direction"] = direction
-    html = request(root, move)
-    if "Combinação inválida. Nenhuma peça foi movida." not in html:
-        raise ValueError("A troca inválida pública não foi rejeitada.")
-    if battle_snapshot(html) != before_invalid:
+    select_url = urljoin(
+        campaign, campaign_link(html, "/board", position=position),
+    )
+    if urlsplit(select_url).netloc != urlsplit(campaign).netloc:
+        raise ValueError(f"Seleção de peça saiu do host da campanha: {select_url}")
+    selected_html = request(select_url)
+    if 'class="selected"' not in selected_html or "directions-pad" not in selected_html:
+        raise ValueError(f"Seleção da peça não mostrou a posição e as setas: {select_url}")
+    if battle_snapshot(selected_html) != initial_battle:
+        raise ValueError("Selecionar uma peça alterou o estado da batalha.")
+    invalid_url = urljoin(
+        campaign,
+        campaign_link(
+            selected_html, "/move", position=position, direction=direction,
+        ),
+    )
+    invalid_html = request(invalid_url)
+    if "Combinação inválida. Nenhuma peça foi movida." not in invalid_html:
+        raise ValueError(f"A seta inválida pública não foi rejeitada: {invalid_url}")
+    if battle_snapshot(invalid_html) != initial_battle:
         raise ValueError("A troca inválida pública alterou o tabuleiro ou o combate.")
 
-    left, right, _, _ = game_rules.matching_moves(board)[0]
-    html = request(root, {**form_for(html, "select"), "position": str(left)})
-    move = form_for(html, "move")
-    move["direction"] = "right" if right == left + 1 else "down"
-    if game_rules.SPECIAL_RUNE in (board[left], board[right]):
-        move["wildcard_choice"] = next(
-            rune for rune in game_rules.SYMBOLS
-            if game_rules.attempt_move(board, left, move["direction"], rune)[1]
-        )
-    elif 'name="wildcard_choice"' in html:
-        move["wildcard_choice"] = "A"
-    html = request(root, move)
-    if "Combinação válida" not in html:
-        raise ValueError("A jogada pública não foi aceita.")
+    valid_move = None
+    for position in range(len(board)):
+        for direction in game_rules.MOVE_DELTAS:
+            neighbor = game_rules.adjacent_position(position, direction)
+            if neighbor is None:
+                continue
+            choices = (
+                game_rules.SYMBOLS
+                if game_rules.SPECIAL_RUNE in (board[position], board[neighbor])
+                else (None,)
+            )
+            for choice in choices:
+                if game_rules.attempt_move(board, position, direction, choice)[1]:
+                    valid_move = position, direction, choice
+                    break
+            if valid_move:
+                break
+        if valid_move:
+            break
+    if valid_move is None:
+        raise ValueError("Não foi encontrada troca válida para testar.")
+    position, direction, wildcard_choice = valid_move
+    selected_html = request(urljoin(
+        campaign, campaign_link(invalid_html, "/board", position=position),
+    ))
+    move_params = {"position": position, "direction": direction}
+    if wildcard_choice is not None:
+        move_params["wildcard_choice"] = wildcard_choice
+    valid_url = urljoin(campaign, campaign_link(selected_html, "/move", **move_params))
+    valid_html = request(valid_url)
+    if "Combinação válida" not in valid_html:
+        raise ValueError(f"A seta válida pública não foi aceita: {valid_url}")
+    if int(re.search(r"Turno (\d+)", valid_html).group(1)) != int(initial_battle[2]) + 1:
+        raise ValueError("A jogada válida não consumiu exatamente um turno.")
 
 
 def main():
@@ -303,7 +360,7 @@ def main():
     for attempt in range(6):
         try:
             check(sys.argv[1], sys.argv[2])
-            print("Portal, tutorial, /health, formulário legado, ficha, retratos, troca inválida sem penalidade e jogada válida: OK")
+            print("Portal, tutorial, /health, ficha, retratos, seleção GET sem custo, troca inválida sem penalidade e jogada válida: OK")
             return
         except (URLError, TimeoutError, ValueError, StopIteration) as error:
             if attempt == 5:

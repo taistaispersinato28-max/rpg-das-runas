@@ -298,13 +298,17 @@ def page(body):
             'color:inherit;text-decoration:none}.attribute-disabled{opacity:.5}'
             'table{width:100%;table-layout:fixed;'
             'border-collapse:collapse;text-align:center}td{border:1px solid #697386}'
-            '.board td{padding:1px}.board td button{width:100%;min-width:0;min-height:32px;padding:2px}'
+            '.board td{padding:1px;height:30px}.board a{display:block;min-height:28px;'
+            'line-height:28px;color:inherit;text-decoration:none}'
+            '.directions-pad{width:auto;margin:2px auto;table-layout:auto}'
+            '.directions-pad td{border:0;min-width:24px;height:28px;padding:1px}'
+            '.direction-control a{display:inline-block;padding:2px;color:inherit}'
+            '.direction-disabled{color:#7b8490}'
             'pre{font:12px monospace;white-space:pre-wrap;overflow-wrap:anywhere}'
             '.battle-actor{border:1px solid #697386;padding:3px;margin:3px 0}'
             '.battle-actor h2{margin:1px 0}.battle-actor pre{margin:2px 0}'
             '.selected{outline:2px solid #fff3a6}'
-            '.pad{text-align:center}.pad button,.pad span{display:inline-block;width:40px;'
-            'min-height:36px}.notice{border:1px solid;padding:5px}</style></head>'
+            '.notice{border:1px solid;padding:5px}</style></head>'
             f'<body>{body}</body></html>')
 
 
@@ -342,7 +346,7 @@ def menu_page():
         '<p><a class="menu" href="/new-game">JOGAR</a></p>'
         '<p><a class="menu" href="/settings">CONFIGURAÇÕES</a></p>'
         '<p><a class="menu" href="/music">MÚSICA</a></p>'
-        '<p>Match-3 de fantasia. O combate envia formulários HTML ao servidor; '
+        '<p>Match-3 de fantasia. O combate usa links HTML e páginas completas; '
         'o navegador não executa JavaScript.</p>'
     )
 
@@ -451,6 +455,28 @@ def hidden(token, session, action):
             f'<input type="hidden" name="action" value="{action}">')
 
 
+def campaign_action_href(path, token, session, **values):
+    query = urlencode({
+        "token": token,
+        "revision": session.revision,
+        **values,
+    })
+    return f'{path}?{escape(query, quote=True)}'
+
+
+def campaign_direction_control(token, session, position, direction, mark, wildcard_in_move):
+    if wildcard_in_move:
+        choices = "".join(
+            f'<a rel="nofollow" href="{campaign_action_href("/move", token, session, position=position, direction=direction, wildcard_choice=rune)}">[{rune}]</a>'
+            for rune in game_rules.SYMBOLS
+        )
+        return f'<span>{escape(mark)}</span>{choices}'
+    href = campaign_action_href(
+        "/move", token, session, position=position, direction=direction,
+    )
+    return f'<a rel="nofollow" href="{href}">{escape(mark)}</a>'
+
+
 def skill_page(token, session, notice=""):
     equipped = current_skill(session)
     body = (
@@ -486,7 +512,7 @@ def skill_page(token, session, notice=""):
     return page(body)
 
 
-def battle_page(token, session, notice=""):
+def battle_page(token, session, notice="", selected=None):
     name, _, weapon, base, _, _ = game_data.CLASSES[session.class_index]
     values = current_values(session)
     equipped = WEAPONS.get(session.weapon_id)
@@ -502,6 +528,8 @@ def battle_page(token, session, notice=""):
     text = notice or session.message
     message = f'<p class="notice">{escape(text)}</p>' if text else ""
     size = game_rules.board_size(state.board)
+    if selected is None:
+        selected = session.selected
     stats = values["stats"]
     region_description, region_art = REGION_SCENES.get(
         enemy["region"], ("A região muda a cada etapa da jornada.", "  .  .  .\n---  O  ---")
@@ -561,45 +589,58 @@ def battle_page(token, session, notice=""):
                      + '<button type="submit">PRÓXIMA BATALHA</button></form>')
         body += '<p><a href="/">Nova partida</a></p>'
         return page(body)
-    body += '<p>Selecione uma peça:</p><form method="post" action="/" class="board">' + hidden(token, session, "select")
-    body += '<table><tbody>'
+    body += '<p>Selecione uma peça:</p>'
+    body += (
+        '<table class="board" border="1" rules="all" cellpadding="2" '
+        'cellspacing="0" width="100%"><tbody>'
+    )
     for row in range(size):
         body += '<tr>'
         for col in range(size):
             pos = row * size + col
-            selected = ' class="selected"' if pos == session.selected else ""
-            body += (f'<td><button type="submit" name="position" value="{pos}"{selected} '
-                     f'aria-label="Runa {state.board[pos]}, linha {row + 1}, coluna {col + 1}">'
-                     f'{state.board[pos]}</button></td>')
-        body += '</tr>'
-    body += '</tbody></table></form>'
-    if session.selected is not None:
-        pos = session.selected
-        body += (f'<p>Runa {state.board[pos]} - linha {pos // size + 1}, coluna {pos % size + 1}</p>'
-                 '<form method="post" action="/" class="pad">' + hidden(token, session, "move"))
-        controls = {}
-        for direction, mark in (("up", "^"), ("left", "&lt;"), ("right", "&gt;"), ("down", "v")):
-            if game_rules.adjacent_position(pos, direction, size) is None:
-                controls[direction] = '<span>-</span>'
-            else:
-                controls[direction] = f'<button name="direction" value="{direction}">{mark}</button>'
-        neighbor_positions = [pos]
-        for direction in game_rules.MOVE_DELTAS:
-            neighbor = game_rules.adjacent_position(pos, direction, size)
-            if neighbor is not None:
-                neighbor_positions.append(neighbor)
-        neighbor_has_wildcard = any(
-            state.board[index] == game_rules.SPECIAL_RUNE for index in neighbor_positions
-        )
-        if neighbor_has_wildcard:
-            body += (
-                '<label>O * representa '
-                '<select name="wildcard_choice" required>'
-                + "".join(f'<option value="{rune}">{rune}</option>' for rune in game_rules.SYMBOLS)
-                + '</select></label>'
+            highlight = ' class="selected"' if pos == selected else ""
+            href = campaign_action_href(
+                "/board", token, session, position=pos,
             )
-        body += (f'<div>{controls["up"]}</div><div>{controls["left"]}<span></span>'
-                 f'{controls["right"]}</div><div>{controls["down"]}</div></form>')
+            symbol = f"<strong>{state.board[pos]}</strong>" if pos == selected else state.board[pos]
+            body += (
+                f'<td><a rel="nofollow"{highlight} href="{href}" '
+                f'aria-label="Selecionar runa {state.board[pos]}, linha {row + 1}, coluna {col + 1}">'
+                f'{symbol}</a></td>'
+            )
+        body += '</tr>'
+    body += '</tbody></table>'
+    if selected is not None:
+        pos = selected
+        body += (f'<p>Runa {state.board[pos]} - linha {pos // size + 1}, coluna {pos % size + 1}</p>'
+                 '<table class="directions-pad" border="0" cellpadding="0" '
+                 'cellspacing="0" width="100%"><tbody>')
+        controls = {}
+        for direction, mark in (("up", "^"), ("left", "<"), ("right", ">"), ("down", "v")):
+            neighbor = game_rules.adjacent_position(pos, direction, size)
+            if neighbor is None:
+                controls[direction] = '<span class="direction-disabled">-</span>'
+            else:
+                wildcard_in_move = game_rules.SPECIAL_RUNE in (
+                    state.board[pos], state.board[neighbor],
+                )
+                controls[direction] = campaign_direction_control(
+                    token, session, pos, direction, mark,
+                    wildcard_in_move,
+                )
+        body += (
+            '<tr><td class="direction-empty" width="33%" align="center">&nbsp;</td>'
+            f'<td class="direction-control" width="33%" align="center">{controls["up"]}</td>'
+            '<td class="direction-empty" width="33%" align="center">&nbsp;</td></tr>'
+            '<tr>'
+            f'<td class="direction-control" width="33%" align="center">{controls["left"]}</td>'
+            '<td class="direction-empty" width="33%" align="center">&nbsp;</td>'
+            f'<td class="direction-control" width="33%" align="center">{controls["right"]}</td></tr>'
+            '<tr><td class="direction-empty" width="33%" align="center">&nbsp;</td>'
+            f'<td class="direction-control" width="33%" align="center">{controls["down"]}</td>'
+            '<td class="direction-empty" width="33%" align="center">&nbsp;</td></tr>'
+            '</tbody></table>'
+        )
     if state.mana == 100:
         body += ('<form method="post" action="/">' + hidden(token, session, "skill")
                  + f'<button type="submit">USAR {escape(skill["name"])}</button></form>')
@@ -728,14 +769,14 @@ def merchant_page(token, session, notice=""):
     return page(body)
 
 
-def session_page(token, session, notice=""):
+def session_page(token, session, notice="", selected=None):
     if session.screen == "inventory":
         return inventory_page(token, session, notice)
     if session.screen == "merchant":
         return merchant_page(token, session, notice)
     if session.screen == "skills":
         return skill_page(token, session, notice)
-    return battle_page(token, session, notice)
+    return battle_page(token, session, notice, selected)
 
 
 def apply_action(session, form):
@@ -747,24 +788,33 @@ def apply_action(session, form):
         session.selected = position
         session.message = ""
     elif action == "move":
-        if session.selected is None:
+        selected = (
+            int(form["position"])
+            if "position" in form else session.selected
+        )
+        if selected is None:
             raise ValueError("Selecione uma peça primeiro.")
+        if (
+            not 0 <= selected < len(session.battle.board)
+            or session.battle.hp <= 0 or session.battle.enemy_hp <= 0
+        ):
+            raise ValueError("Seleção inválida.")
         values = current_values(session)
         before = session.battle
         enemy = encounter_stats(session)
         direction = form.get("direction", "")
         neighbor = game_rules.adjacent_position(
-            session.selected, direction, game_rules.board_size(before.board)
+            selected, direction, game_rules.board_size(before.board)
         )
         wildcard_choice = form.get("wildcard_choice") or None
         if wildcard_choice is not None and wildcard_choice not in game_rules.SYMBOLS:
             raise ValueError("Escolha uma runa básica para o coringa.")
         if neighbor is None or game_rules.SPECIAL_RUNE not in (
-            before.board[session.selected], before.board[neighbor]
+            before.board[selected], before.board[neighbor]
         ):
             wildcard_choice = None
         state, cascades = game_rules.play_battle_move(
-            before, session.selected, direction,
+            before, selected, direction,
             values, enemy["attack"], RNG,
             wildcard_choice,
             enemy_defense=enemy["defense"], enemy_ability=enemy["ability"],
@@ -933,6 +983,141 @@ def start_next_battle(session):
         session.message = f'Novo encontro: {enemy["name"]}.'
     session.screen = "battle"
     session.shop_offers = ()
+
+
+def _expire_sessions(now):
+    for expired_token in list(SESSIONS):
+        if now - SESSIONS[expired_token].touched > SESSION_SECONDS:
+            del SESSIONS[expired_token]
+
+
+def campaign_action_response(path):
+    request_path = urlsplit(path)
+    is_selection = request_path.path == "/board"
+    if not is_selection and request_path.path != "/move":
+        return 404, page("<h1>Página não encontrada.</h1>"), "text/html; charset=utf-8"
+    try:
+        if not request_path.query or len(request_path.query) > 512:
+            raise ValueError
+        pairs = parse_qsl(
+            request_path.query, keep_blank_values=True, max_num_fields=6,
+            strict_parsing=True, encoding="utf-8", errors="strict",
+        )
+        fields = dict(pairs)
+        expected = {"token", "revision", "position"}
+        if not is_selection:
+            expected.add("direction")
+        allowed = expected | ({"wildcard_choice"} if not is_selection else set())
+        if (
+            len(fields) != len(pairs)
+            or set(fields) not in (expected, allowed)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{43}", fields.get("token", ""))
+            or not re.fullmatch(r"[0-9]{1,20}", fields.get("revision", ""))
+            or not re.fullmatch(r"[0-9]{1,2}", fields.get("position", ""))
+        ):
+            raise ValueError
+        if not is_selection and (
+            not re.fullmatch(r"(?:up|down|left|right)", fields["direction"])
+            or (
+                "wildcard_choice" in fields
+                and fields["wildcard_choice"] not in game_rules.SYMBOLS
+            )
+        ):
+            raise ValueError
+    except (ValueError, KeyError):
+        return (
+            400, page("<h1>Link de ação inválido.</h1>"),
+            "text/html; charset=utf-8",
+        )
+
+    token = fields["token"]
+    position = int(fields["position"])
+    now = time.monotonic()
+    with STATE_LOCK:
+        _expire_sessions(now)
+        session = SESSIONS.get(token)
+        if session is None:
+            return (
+                410, start_page("A sessão expirou ou não existe."),
+                "text/html; charset=utf-8",
+            )
+        if int(fields["revision"]) != session.revision:
+            return (
+                409,
+                session_page(
+                    token, session,
+                    "A partida já mudou. A ação antiga não foi repetida.",
+                ),
+                "text/html; charset=utf-8",
+            )
+        if (
+            session.screen != "battle"
+            or not 0 <= position < len(session.battle.board)
+            or session.battle.hp <= 0 or session.battle.enemy_hp <= 0
+        ):
+            return (
+                400,
+                session_page(token, session, "Seleção inválida.", selected=position),
+                "text/html; charset=utf-8",
+            )
+        session.touched = now
+        if is_selection:
+            return (
+                200, session_page(token, session, selected=position),
+                "text/html; charset=utf-8",
+            )
+
+        direction = fields["direction"]
+        neighbor = game_rules.adjacent_position(
+            position, direction, game_rules.board_size(session.battle.board),
+        )
+        if neighbor is None:
+            return (
+                400,
+                session_page(
+                    token, session, "Direção fora do tabuleiro.", selected=position,
+                ),
+                "text/html; charset=utf-8",
+            )
+        uses_wildcard = game_rules.SPECIAL_RUNE in (
+            session.battle.board[position], session.battle.board[neighbor],
+        )
+        if uses_wildcard and "wildcard_choice" not in fields:
+            return (
+                400,
+                session_page(
+                    token, session, "Escolha a runa que o * representa.",
+                    selected=position,
+                ),
+                "text/html; charset=utf-8",
+            )
+        if not uses_wildcard and "wildcard_choice" in fields:
+            return (
+                400,
+                session_page(
+                    token, session, "Esta troca não usa a runa coringa.",
+                    selected=position,
+                ),
+                "text/html; charset=utf-8",
+            )
+        try:
+            apply_action(session, {
+                "action": "move",
+                "position": str(position),
+                "direction": direction,
+                "wildcard_choice": fields.get("wildcard_choice", ""),
+            })
+        except ValueError as error:
+            return (
+                400,
+                session_page(token, session, str(error), selected=position),
+                "text/html; charset=utf-8",
+            )
+        selected = position if session.message.startswith("Combinação inválida") else None
+        return (
+            200, session_page(token, session, selected=selected),
+            "text/html; charset=utf-8",
+        )
 
 
 def start_response(query):
@@ -1126,6 +1311,8 @@ def tutorial_direction_link(class_index, distribution, stage, position, directio
 
 def get_response(path):
     request_path = urlsplit(path)
+    if request_path.path in ("/board", "/move"):
+        return campaign_action_response(path)
     if request_path.path == "/start":
         return start_response(request_path.query)
     if request_path.path == "/tutorial":
@@ -1479,6 +1666,15 @@ def _process_post(form, legacy=False):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format_string, *args):
+        message = format_string % args
+        message = re.sub(
+            r'("(?:GET|POST|HEAD|PUT|DELETE|OPTIONS|PATCH)\s+[^?\s"]+)\?[^\s"]+',
+            r"\1?[query redacted]",
+            message,
+        )
+        LOGGER.info("%s", message)
+
     def respond(self, status, content, content_type="text/html; charset=utf-8"):
         data = content if isinstance(content, bytes) else content.encode("utf-8")
         self.send_response(status)
