@@ -1350,6 +1350,82 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(board_html.count("<tr>"), size)
                 self.assertEqual(board_html.count("<td>"), size * size)
 
+    def test_b40_manual_mode_preserves_session_and_uses_links(self):
+        token, session = self.campaign_token()
+        before = (
+            session.class_index, session.distribution, session.battle,
+            session.xp, session.level, session.coins, session.weapon_id,
+            session.relic_id, session.skill_id,
+        )
+        enable_url = self.campaign_link("/b40", token, session, action="enable")
+        status, html, _ = servidor.get_response(enable_url)
+        self.assertEqual(status, 200)
+        self.assertTrue(session.b40_mode)
+        self.assertIn("DESATIVAR MODO B40", html)
+        self.assertEqual(before, (
+            session.class_index, session.distribution, session.battle,
+            session.xp, session.level, session.coins, session.weapon_id,
+            session.relic_id, session.skill_id,
+        ))
+
+        inventory_url = self.campaign_link(
+            "/b40", token, session, action="inventory",
+        )
+        status, html, _ = servidor.get_response(inventory_url)
+        self.assertEqual(status, 200)
+        self.assertIn("<h1>Inventário", html)
+        self.assertIn('href="/b40?', html)
+        self.assertNotIn("<form", html)
+
+        return_url = self.campaign_link(
+            "/b40", token, session, action="return",
+        )
+        status, html, _ = servidor.get_response(return_url)
+        self.assertEqual(status, 200)
+        self.assertIn("<h1>Combate", html)
+
+        skills_url = self.campaign_link(
+            "/b40", token, session, action="skills",
+        )
+        status, html, _ = servidor.get_response(skills_url)
+        self.assertEqual(status, 200)
+        self.assertIn("<h1>Habilidades", html)
+        self.assertIn('href="/b40?', html)
+
+        disable_url = self.campaign_link(
+            "/b40", token, session, action="disable",
+        )
+        status, html, _ = servidor.get_response(disable_url)
+        self.assertEqual(status, 200)
+        self.assertFalse(session.b40_mode)
+
+    def test_b40_action_rejects_old_revision_and_legacy_item(self):
+        token, session = self.campaign_token()
+        session.b40_mode = True
+        old_url = self.campaign_link(
+            "/b40", token, session, action="inventory",
+        )
+        status, _, _ = servidor.get_response(old_url)
+        self.assertEqual(status, 200)
+        replay = servidor.get_response(old_url)
+        self.assertEqual(replay[0], 409)
+        self.assertIn("já mudou", replay[1])
+
+        status, _, _ = servidor.get_response(
+            f"/b40?token={token}&revision={session.revision}"
+            "&action=buy&item=not-an-item"
+        )
+        self.assertEqual(status, 400)
+
+    def test_b40_status_and_manual_link_exist(self):
+        status, html, _ = servidor.get_response("/")
+        self.assertEqual(status, 200)
+        self.assertIn("VERSÃO B40 / NAVEGADOR ANTIGO", html)
+        status, html, _ = servidor.get_response("/b40-status")
+        self.assertEqual(status, 200)
+        self.assertIn("Diagnóstico de compatibilidade B40", html)
+        self.assertIn("não recria a sessão", html)
+
     def test_campaign_board_selection_uses_a_grid_and_does_not_change_game_state(self):
         token, session = self.campaign_token()
         for size in (4, 5, 6):

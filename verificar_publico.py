@@ -155,6 +155,12 @@ def check(portal, campaign):
         raise ValueError("A rota de saúde não respondeu ok.")
     if 'href="/new-game">JOGAR' not in request(campaign):
         raise ValueError("Menu da campanha não encontrado.")
+    menu_html = request(campaign)
+    if "VERSÃO B40 / NAVEGADOR ANTIGO" not in menu_html:
+        raise ValueError("O link manual de compatibilidade B40 não existe.")
+    b40_status = request(urljoin(campaign, "/b40-status"))
+    if "Diagnóstico de compatibilidade B40" not in b40_status:
+        raise ValueError("A página de diagnóstico B40 não respondeu.")
     new_game = request(urljoin(campaign, "/new-game"))
     if "Agricultor" not in new_game:
         raise ValueError("Seleção de classe não encontrada.")
@@ -179,6 +185,36 @@ def check(portal, campaign):
     board = board_from(html)
     if len(board) != 16:
         raise ValueError("Tabuleiro inicial não encontrado.")
+    enable_url = urljoin(
+        campaign,
+        campaign_link(html, "/b40", action="enable"),
+    )
+    html = request(enable_url)
+    if "DESATIVAR MODO B40" not in html:
+        raise ValueError("O modo B40 manual não foi ativado na batalha.")
+    inventory_url = urljoin(
+        campaign,
+        campaign_link(html, "/b40", action="inventory"),
+    )
+    inventory_html = request(inventory_url)
+    if "<h1>Inventário" not in inventory_html or "<form" in inventory_html:
+        raise ValueError("O Inventário do modo B40 não usa links simples.")
+    return_url = urljoin(
+        campaign,
+        campaign_link(inventory_html, "/b40", action="return"),
+    )
+    html = request(return_url)
+    skills_url = urljoin(
+        campaign,
+        campaign_link(html, "/b40", action="skills"),
+    )
+    skills_html = request(skills_url)
+    if "<h1>Habilidades" not in skills_html or "<form" in skills_html:
+        raise ValueError("As Habilidades do modo B40 não usam links simples.")
+    html = request(urljoin(
+        campaign,
+        campaign_link(skills_html, "/b40", action="return"),
+    ))
     if game_rules.match_groups(board) or not game_rules.has_playable_moves(board):
         raise ValueError("Tabuleiro inicial não é jogável.")
     if "INIMIGO: Rato de Cinzas Nv. 1" not in html:
@@ -360,7 +396,7 @@ def main():
     for attempt in range(6):
         try:
             check(sys.argv[1], sys.argv[2])
-            print("Portal, tutorial, /health, ficha, retratos, seleção GET sem custo, troca inválida sem penalidade e jogada válida: OK")
+            print("Portal, tutorial, /health, modo B40 manual, inventário, habilidades, ficha, retratos, seleção GET sem custo, troca inválida sem penalidade e jogada válida: OK")
             return
         except (URLError, TimeoutError, ValueError, StopIteration) as error:
             if attempt == 5:
