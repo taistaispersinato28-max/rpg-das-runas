@@ -18,7 +18,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      GAME_URL: ${{ vars.GAME_URL || '' }}
+      GAME_URL: ${{ vars.GAME_URL || 'https://rpg-das-runas-taistaispersinato28-max.onrender.com' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -60,18 +60,5 @@ jobs:
         uses: actions/checkout@v4
       - name: Check public portal and campaign
         env:
-          GAME_URL: ${{ vars.GAME_URL || '' }}
-        run: |
-          if [ -n "$GAME_URL" ]; then
-            python verificar_publico.py "https://taistaispersinato28-max.github.io/rpg-das-runas/" "$GAME_URL"
-          else
-            python - <<'PY'
-          import urllib.request
-          portal = "https://taistaispersinato28-max.github.io/rpg-das-runas/"
-          with urllib.request.urlopen(portal, timeout=90) as response:
-              html = response.read().decode("utf-8")
-          if "JOGAR (TUTORIAL ESTÁTICO)" not in html:
-              raise SystemExit("Portal publicado não mostra o tutorial estático.")
-          print("Portal público e tutorial estático: OK")
-          PY
-          fi
+          GAME_URL: ${{ vars.GAME_URL || 'https://rpg-das-runas-taistaispersinato28-max.onrender.com' }}
+        run: python verificar_publico.py "https://taistaispersinato28-max.github.io/rpg-das-runas/" "$GAME_URL"

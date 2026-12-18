@@ -212,7 +212,7 @@ def main() -> int:
                     len(parser.radio_inputs) != 0
                     or "<details" in text
                     or "<summary" in text
-                    or len(re.findall(r'<td(?: id="posicao-\d+")?><a href="[^"]+" aria-label="Selecionar runa', text)) != 16
+                    or len(re.findall(r'<td><a href="[^"]+" aria-label="Selecionar runa', text)) != 16
                 ):
                     fail(f"{current_name} não oferece 16 links explícitos de peça sem radio ou details")
 
@@ -231,7 +231,7 @@ def main() -> int:
                     fail(f"{current_name} não aplica a cura à runa V")
 
                 pieces = re.findall(
-                    r'<td(?: id="posicao-\d+")?><a href="([^"]+)" aria-label="Selecionar runa ([A-Z]), linha (\d+), coluna (\d+)">([A-Z])</a></td>',
+                    r'<td><a href="([^"]+)" aria-label="Selecionar runa ([A-Z]), linha (\d+), coluna (\d+)">([A-Z])</a></td>',
                     text,
                 )
                 if len(pieces) != 16:

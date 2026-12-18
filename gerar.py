@@ -555,7 +555,10 @@ def build_merchant(index: int) -> None:
 def build_battles(index: int) -> None:
     name, description, weapon, base, symbol, faction = game_data.CLASSES[index]
     name_slug = slug(name)
-    tutorial_url = valid_game_url(os.environ.get("GAME_URL", "")).rstrip("/")
+    tutorial_url = (
+        valid_game_url(os.environ.get("GAME_URL", ""))
+        or "https://rpg-das-runas-taistaispersinato28-max.onrender.com"
+    ).rstrip("/")
     for dist in game_rules.exact_allocations(class_points(name)):
         simulation = game_rules.simulate_tutorial(base, dist, index)
         values = simulation["values"]
@@ -634,7 +637,7 @@ Escudo {state_before['shield']} | Mana {state_before['mana']}%
                     else:
                         piece_link = f"#posicao-{pos}"
                     body += (
-                        f'<td id="posicao-{pos}"><a href="{piece_link}" '
+                        f'<td><a href="{piece_link}" '
                         f'aria-label="Selecionar runa {board[pos]}, linha {row+1}, coluna {col+1}">'
                         f'{board[pos]}</a></td>'
                     )
