@@ -616,11 +616,7 @@ def battle_page(token, session, notice="", selected=None):
             href = campaign_action_href(
                 "/board", token, session, position=pos,
             )
-            rune = state.board[pos]
-            if pos == selected:
-                symbol = f"<b>[{rune_glyph(rune)}]</b>"
-            else:
-                symbol = rune_glyph(rune)
+            symbol = f"<b>[{state.board[pos]}]</b>" if pos == selected else state.board[pos]
             selected_color = ' bgcolor="#586044"' if pos == selected else ""
             body += (
                 f'<td width="{width}" align="center" valign="middle"{selected_color}>'

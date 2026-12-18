@@ -1897,11 +1897,6 @@ class ServerTests(unittest.TestCase):
             r'<table class="tabuleiro".*?</table>', html, re.DOTALL,
         ).group(0)
         self.assertEqual(board_html.count("<td"), 16)
-        for rune in set(session.battle.board):
-            self.assertIn(
-                f'<span style="color:{servidor.RUNE_COLORS[rune]}">{rune}</span>',
-                board_html,
-            )
         self.assertNotIn("bgcolor", board_html)
 
     def test_campaign_get_access_logs_redact_session_token(self):
